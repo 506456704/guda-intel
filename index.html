@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="theme-color" content="#d5f6e4" />
+    <meta name="color-scheme" content="light" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description" content="咕哒情报 · 看见真信号，一手情报即刻洞察。早八结构化简报、风向标核验与专题追踪。" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="咕哒情报" />
+    <link rel="icon" type="image/png" href="assets/app-icon.png" />
+    <link rel="apple-touch-icon" href="assets/app-icon.png" />
+    <title>咕哒情报 · 看见真信号</title>
+
+    <link rel="stylesheet" href="/src/styles/app-shell.css" />
+  </head>
+  <body>
+    <div id="app-stage" class="app-stage">
+      <div id="app-shell" class="app-shell">
+        <div id="screen-root" class="screen-root" role="main"></div>
+        <nav id="bottom-nav" class="app-bottom" aria-label="底部导航"></nav>
+        <div id="overlay-root" class="overlay-root" aria-live="polite"></div>
+        <div id="toast-root" class="toast-root" aria-live="polite"></div>
+      </div>
+
+      <aside class="desktop-hint" aria-label="预览提示">
+        <div class="desktop-hint__top">
+          <img class="desktop-hint__icon" src="assets/app-icon.png" alt="咕哒情报 App 图标" />
+          <div class="desktop-hint__copy">
+            <strong>咕哒情报</strong>
+            <span>桌面预览模式 · 看见真信号</span>
+          </div>
+        </div>
+        <p class="desktop-hint__note">手机打开当前链接或下载安卓 APK，即可在真机上全屏沉浸式浏览早八速递、风向标核验与一手研报。</p>
+        <a class="desktop-hint__link" href="./download.html">
+          下载安卓 APK
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M5 21h14" />
+          </svg>
+        </a>
+      </aside>
+    </div>
+
+    <noscript>
+      <p style="padding: 24px; text-align: center; font-family: sans-serif">
+        咕哒情报需要启用 JavaScript 才能加载每日情报简报。
+      </p>
+    </noscript>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

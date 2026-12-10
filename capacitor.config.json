@@ -1,0 +1,14 @@
+{
+  "appId": "com.guda.qingbao",
+  "appName": "咕哒情报",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK"
+    }
+  }
+}

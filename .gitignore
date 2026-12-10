@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.design-ref/
+.specs/
+.true-src/
+*.keystore
+*.jks
+keystore.properties
+android/.gradle/
+android/app/build/
+android/local.properties
+.DS_Store
+release/
+*.apk
