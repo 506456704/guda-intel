@@ -30,7 +30,24 @@ function createInitialState() {
       verifyFocus: '',
       offlineIds: ['intel-nvda-next', 'intel-pboc-liquidity', 'intel-eu-ev'],
       followedSources: ['SemiAnalysis', '中金电子组', '硅谷观察社'],
-      redeemedCoupons: []
+      redeemedCoupons: [],
+      realNameAuth: {
+        verified: false,
+        realName: '',
+        idType: '居民身份证',
+        maskedName: '',
+        maskedId: '',
+        phone: '',
+        idCardFrontUploaded: false,
+        idCardBackUploaded: false,
+        verifiedAt: '',
+        certNo: ''
+      },
+      creditLogs: [
+        { id: 'log-init-3', title: '解锁研报原件《GB300 液冷机柜拆解》', delta: '-1 份', time: '12-08 21:15', type: 'spend' },
+        { id: 'log-init-2', title: '连续早读打卡奖励', delta: '+2 份', time: '12-08 08:05', type: 'reward' },
+        { id: 'log-init-1', title: '新手研究员注册礼包', delta: '+5 份', time: '12-01 10:00', type: 'reward' }
+      ]
     },
     vaneVotes: {
       yesCount: 1488,
@@ -614,7 +631,13 @@ function createInitialState() {
       quietHours: '22:30 - 07:30',
       summaryStyle: '详细摘要'
     },
-    notes: {} // reportId -> string[]
+    survey: {
+      submitted: false,
+      submittedAt: '',
+      rewardClaimed: false,
+      answers: null
+    },
+    notes: {} // reportId -> { id, text, quote, time }[]
   };
 }
 
@@ -630,6 +653,17 @@ function loadState() {
     if (!Array.isArray(mergedUser.offlineIds)) mergedUser.offlineIds = base.user.offlineIds;
     if (!Array.isArray(mergedUser.followedSources)) mergedUser.followedSources = base.user.followedSources;
     if (!Array.isArray(mergedUser.redeemedCoupons)) mergedUser.redeemedCoupons = [];
+    mergedUser.realNameAuth =
+      parsed.user?.realNameAuth && typeof parsed.user.realNameAuth === 'object'
+        ? { ...base.user.realNameAuth, ...parsed.user.realNameAuth }
+        : base.user.realNameAuth;
+    if (!Array.isArray(mergedUser.creditLogs) || !mergedUser.creditLogs.length) {
+      mergedUser.creditLogs = base.user.creditLogs;
+    }
+    const mergedSurvey =
+      parsed.survey && typeof parsed.survey === 'object'
+        ? { ...base.survey, ...parsed.survey }
+        : base.survey;
     const mergedReminders = { ...base.reminders, ...(parsed.reminders || {}) };
     if (!Array.isArray(mergedReminders.customDays) || !mergedReminders.customDays.length) {
       mergedReminders.customDays = base.reminders.customDays;
@@ -642,6 +676,7 @@ function loadState() {
       ...base,
       ...parsed,
       user: mergedUser,
+      survey: mergedSurvey,
       vaneVotes: { ...base.vaneVotes, ...(parsed.vaneVotes || {}) },
       pastVanes: Array.isArray(parsed.pastVanes) && parsed.pastVanes.length ? parsed.pastVanes : base.pastVanes,
       reminders: mergedReminders,
@@ -685,6 +720,27 @@ export function resetDemoData() {
   state = createInitialState();
   persist();
   return state;
+}
+
+function formatNowTime(withYear = false) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return withYear ? `${d.getFullYear()}-${md}` : md;
+}
+
+function appendCreditLog(title, delta, type = 'reward') {
+  if (!Array.isArray(state.user.creditLogs)) state.user.creditLogs = [];
+  state.user.creditLogs = [
+    {
+      id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      title,
+      delta,
+      time: formatNowTime(false),
+      type
+    },
+    ...state.user.creditLogs
+  ].slice(0, 30);
 }
 
 /* ------------------------------------------------------------------ */
@@ -731,6 +787,7 @@ export function addVaneEvidence(text) {
     ...(state.vaneVotes.evidences || [])
   ];
   state.user.credits += 1;
+  appendCreditLog('风向标提交佐证奖励', '+1 份', 'reward');
   persist();
   return true;
 }
@@ -786,13 +843,54 @@ export function toggleLikeReport(id) {
   return target;
 }
 
-export function addReportNote(id, content) {
+export function addReportNote(id, content, quote = '') {
   const text = String(content || '').trim();
+  const cleanQuote = String(quote || '').trim();
   if (!text) return false;
   const list = state.notes[id] || [];
-  state.notes[id] = [{ id: `note-${Date.now()}`, text, time: '刚刚' }, ...list];
+  state.notes[id] = [
+    {
+      id: `note-${Date.now()}`,
+      text,
+      quote: cleanQuote,
+      time: formatNowTime(false),
+      createdAt: Date.now()
+    },
+    ...list
+  ];
   persist();
   return true;
+}
+
+export function deleteReportNote(reportId, noteId) {
+  const list = state.notes[reportId];
+  if (!Array.isArray(list)) return false;
+  const next = list.filter((n) => n.id !== noteId);
+  if (next.length === list.length) return false;
+  if (next.length) state.notes[reportId] = next;
+  else delete state.notes[reportId];
+  persist();
+  return true;
+}
+
+export function getAllNotesFlat() {
+  const entries = [];
+  Object.entries(state.notes || {}).forEach(([rid, list]) => {
+    const rep = getReportById(rid);
+    (list || []).forEach((n, idx) => {
+      entries.push({
+        noteId: n.id || `legacy-${rid}-${idx}`,
+        reportId: rid,
+        reportTitle: rep.shortTitle || rep.title,
+        category: rep.category || '精选研报',
+        text: n.text || '',
+        quote: n.quote || '',
+        time: n.time || '刚刚',
+        createdAt: n.createdAt || 0
+      });
+    });
+  });
+  return entries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 export function addSearchHistory(query) {
@@ -966,6 +1064,7 @@ export function signInDaily() {
   state.user.signedInToday = true;
   state.user.streakDays += 1;
   state.user.credits += 2;
+  appendCreditLog('每日早读连续打卡奖励', '+2 份', 'reward');
   persist();
   return true;
 }
@@ -1069,9 +1168,113 @@ export function completeAnalystVerify(org = '', focus = '') {
   if (focus) state.user.verifyFocus = String(focus).trim();
   if (newlyVerified) {
     state.user.credits += 1;
+    appendCreditLog('完成身份核验奖励', '+1 份', 'reward');
   }
   persist();
   return { newlyVerified, user: state.user };
+}
+
+function maskChineseName(name) {
+  const s = String(name || '').trim();
+  if (!s) return '*';
+  if (s.length <= 2) return `${s[0]}*`;
+  return `${s[0]}${'*'.repeat(s.length - 1)}`;
+}
+
+function maskIdCardNumber(idNum) {
+  const s = String(idNum || '').trim().toUpperCase();
+  if (s.length <= 6) return `${s.slice(0, 2)}****`;
+  const keepHead = Math.min(4, Math.floor(s.length / 3));
+  const keepTail = Math.min(4, Math.floor(s.length / 3));
+  const starLen = Math.max(4, s.length - keepHead - keepTail);
+  return `${s.slice(0, keepHead)}${'*'.repeat(starLen)}${s.slice(-keepTail)}`;
+}
+
+function maskMobilePhone(phone) {
+  const s = String(phone || '').trim();
+  if (s.length < 7) return s;
+  return `${s.slice(0, 3)}****${s.slice(-4)}`;
+}
+
+/**
+ * 提交正规身份证/证件实名认证（脱敏存储摘要，不暴露明文证件号）
+ */
+export function submitRealNameAuth({
+  realName = '',
+  idType = '居民身份证',
+  idNumber = '',
+  phone = '',
+  idCardFrontUploaded = false,
+  idCardBackUploaded = false
+} = {}) {
+  const cleanName = String(realName || '').trim();
+  const cleanType = String(idType || '居民身份证').trim();
+  const cleanId = String(idNumber || '').trim().replace(/\s+/g, '').toUpperCase();
+  const cleanPhone = String(phone || '').trim().replace(/\s+/g, '');
+
+  if (cleanName.length < 2 || cleanName.length > 12) {
+    return { ok: false, field: 'realName', message: '请输入 2–12 位身份证件上的真实姓名' };
+  }
+  if (cleanType === '居民身份证') {
+    const idReg = /^[1-9]\d{5}(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dX]$/;
+    if (!idReg.test(cleanId)) {
+      return { ok: false, field: 'idNumber', message: '请输入规范的 18 位居民身份证号码' };
+    }
+  } else if (!/^[A-Z0-9]{6,20}$/.test(cleanId)) {
+    return { ok: false, field: 'idNumber', message: `请输入有效的${cleanType}号码（6–20 位字母或数字）` };
+  }
+  if (!/^1[3-9]\d{9}$/.test(cleanPhone)) {
+    return { ok: false, field: 'phone', message: '请输入有效的 11 位中国大陆手机号' };
+  }
+
+  const prevVerified = Boolean(state.user.realNameAuth?.verified);
+  const newlyVerified = !prevVerified && !state.user.verifiedAnalyst;
+  const maskedName = maskChineseName(cleanName);
+  const maskedId = maskIdCardNumber(cleanId);
+  const maskedPhone = maskMobilePhone(cleanPhone);
+
+  state.user.verifiedAnalyst = true;
+  state.user.realNameAuth = {
+    verified: true,
+    realName: maskedName,
+    idType: cleanType,
+    maskedName,
+    maskedId,
+    phone: maskedPhone,
+    idCardFrontUploaded: Boolean(idCardFrontUploaded),
+    idCardBackUploaded: Boolean(idCardBackUploaded),
+    verifiedAt: formatNowTime(true),
+    certNo: `GD-${String(Date.now()).slice(-8)}`
+  };
+  if (newlyVerified) {
+    state.user.credits += 1;
+    appendCreditLog('完成实名认证奖励', '+1 份', 'reward');
+  }
+  persist();
+  return { ok: true, newlyVerified, realNameAuth: state.user.realNameAuth, user: state.user };
+}
+
+export function resetRealNameAuth() {
+  state.user.verifiedAnalyst = false;
+  state.user.realNameAuth = createInitialState().user.realNameAuth;
+  persist();
+  return state.user.realNameAuth;
+}
+
+export function submitSurveyFeedback(answers) {
+  const firstReward = !state.survey?.rewardClaimed;
+  state.survey = {
+    submitted: true,
+    submittedAt: formatNowTime(true),
+    rewardClaimed: true,
+    answers: clone(answers || {})
+  };
+  if (firstReward) {
+    state.user.credits += 1;
+    appendCreditLog('完成产品体验调研问卷奖励', '+1 份', 'reward');
+  }
+  persist();
+  return { firstReward, survey: state.survey, user: state.user };
 }
 
 export function redeemCouponDemo(code = 'GUDA2026') {
@@ -1085,10 +1288,12 @@ export function redeemCouponDemo(code = 'GUDA2026') {
   if (normalized.includes('PRO')) {
     state.user.isPro = true;
     state.user.proPlan = '兑换码 7 天体验 Pro';
+    appendCreditLog(`兑换码激活 Pro 权益（${normalized}）`, '7天Pro', 'reward');
     persist();
     return { ok: true, message: '兑换成功！已开启 7 天演示 Pro 会员权益' };
   }
   state.user.credits += 3;
+  appendCreditLog(`兑换码兑换额度（${normalized}）`, '+3 份', 'reward');
   persist();
   return { ok: true, message: `兑换成功！+3 份研报解锁额度已到账（当前 ${state.user.credits} 份）` };
 }

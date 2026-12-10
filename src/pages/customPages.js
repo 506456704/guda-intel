@@ -2,7 +2,9 @@
  * 自定义重绘页面模板（100% 沿用 sub-06-vane-verify.html 视觉体系与长页滚动规范）：
  * 1. vane-history：往期风向标归档列表页（含每期明确过期时间、命中状态筛选）
  * 2. vane-detail：往期风向标详情与复盘页（过期横幅、定格结果、置灰投票按钮、官方定论与关联研报入口）
+ * 3-7. PROFILE_SUB_PAGE_TEMPLATES：realname-auth / survey-feedback / my-perks / my-notes / about-guda
  */
+import { PROFILE_SUB_PAGE_TEMPLATES } from './profileSubPages.js';
 
 const COMMON_BRAND_TOP_CSS = (scope) => `
 ${scope} {
@@ -566,5 +568,6 @@ export const CUSTOM_PAGE_TEMPLATES = {
         </div>
       </div>
     `
-  }
+  },
+  ...PROFILE_SUB_PAGE_TEMPLATES
 };

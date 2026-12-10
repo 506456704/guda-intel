@@ -16,6 +16,8 @@ import {
   getFavoriteItems,
   toggleLikeReport,
   addReportNote,
+  deleteReportNote,
+  getAllNotesFlat,
   addSearchHistory,
   clearSearchHistory,
   searchIntel,
@@ -39,7 +41,9 @@ import {
   toggleFollowSourceByName,
   toggleOfflineCache,
   clearOfflineCache,
-  completeAnalystVerify,
+  submitRealNameAuth,
+  resetRealNameAuth,
+  submitSurveyFeedback,
   redeemCouponDemo,
   addCustomSource,
   updateReminders,
@@ -599,7 +603,7 @@ function bindSearchInput(root, ctx) {
     });
   });
 
-  root.querySelector('.feedback-btn')?.addEventListener('click', () => openFeedbackSheet(ctx));
+  root.querySelector('.feedback-btn')?.addEventListener('click', () => ctx.navigate('survey-feedback'));
 }
 
 function bindSearchResults(root, ctx, isEmptyMode = false) {
@@ -1158,16 +1162,16 @@ function bindProfile(root, ctx) {
   });
   topBtns[1]?.addEventListener('click', () => openSettingsSheet(ctx));
 
-  // 横幅条（[0] 风向标兑换，[1] 认证福利）
+  // 横幅条（[0] 风向标兑换，[1] 实名认证福利）
   const subStrips = root.querySelectorAll('.sub-strip');
   subStrips[0]?.addEventListener('click', () => ctx.navigate('vane-verify'));
-  subStrips[1]?.addEventListener('click', () => openAnalystVerifySheet(ctx, () => ctx.rerender()));
+  subStrips[1]?.addEventListener('click', () => ctx.navigate('realname-auth'));
 
   // 我的福利 4 格动态数字 + 更多福利
   const subs = root.querySelectorAll('.welfare-card .wf-sub');
   if (subs[0]) subs[0].textContent = `连续${st.user.streakDays}天`;
   if (subs[1]) subs[1].textContent = st.user.isPro ? '无限畅读' : `本月余${st.user.credits}份`;
-  root.querySelector('.sec-more')?.addEventListener('click', () => openWelfareSummarySheet(ctx));
+  root.querySelector('.sec-more')?.addEventListener('click', () => ctx.navigate('my-perks'));
 
   const welfareCards = root.querySelectorAll('.welfare-card');
   welfareCards[0]?.addEventListener('click', () => ctx.navigate('morning-brief'));
@@ -1178,15 +1182,15 @@ function bindProfile(root, ctx) {
   // 实名认证 & 更多功能 5 格
   const verifyBtn = root.querySelector('.more-b-btn');
   if (verifyBtn) {
-    if (st.user.verifiedAnalyst) {
+    if (st.user.realNameAuth?.verified || st.user.verifiedAnalyst) {
       verifyBtn.classList.add('is-verified');
-      verifyBtn.textContent = '✓ 已认证';
+      verifyBtn.textContent = '✓ 已实名';
     }
-    verifyBtn.addEventListener('click', () => openAnalystVerifySheet(ctx, () => ctx.rerender()));
+    verifyBtn.addEventListener('click', () => ctx.navigate('realname-auth'));
   }
   const moreItems = root.querySelectorAll('.more-item');
-  moreItems[0]?.addEventListener('click', () => openNotesOverviewSheet(ctx));
-  moreItems[1]?.addEventListener('click', () => openPerksCardSheet(ctx));
+  moreItems[0]?.addEventListener('click', () => ctx.navigate('my-notes'));
+  moreItems[1]?.addEventListener('click', () => ctx.navigate('my-perks'));
   moreItems[2]?.addEventListener('click', () => ctx.navigate('onboarding-02'));
   moreItems[3]?.addEventListener('click', () => openCouponSheet(ctx, () => ctx.rerender()));
   moreItems[4]?.addEventListener('click', () => openSettingsSheet(ctx));
@@ -1203,9 +1207,9 @@ function bindProfile(root, ctx) {
   menuRows[0]?.addEventListener('click', () => openOfflineCacheSheet(ctx, () => ctx.rerender()));
   menuRows[1]?.addEventListener('click', () => ctx.navigate('reminder-settings'));
   menuRows[2]?.addEventListener('click', () => ctx.navigate('vane-history'));
-  menuRows[3]?.addEventListener('click', () => openAboutGudaSheet(ctx));
+  menuRows[3]?.addEventListener('click', () => ctx.navigate('about-guda'));
 
-  root.querySelector('.feedback-banner')?.addEventListener('click', () => openFeedbackSheet(ctx));
+  root.querySelector('.feedback-banner')?.addEventListener('click', () => ctx.navigate('survey-feedback'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -2822,7 +2826,7 @@ function bindOnboarding(root, ctx, step) {
 
 function bindLogin(root, ctx, mode) {
   if (mode === 'welcome') {
-    root.querySelector('.top-feedback')?.addEventListener('click', () => openFeedbackSheet(ctx));
+    root.querySelector('.top-feedback')?.addEventListener('click', () => ctx.navigate('survey-feedback'));
 
     const agreeRow = root.querySelector('.agree-row');
     if (agreeRow && !agreeRow.querySelector('.welcome-agree-dot')) {
@@ -3166,74 +3170,6 @@ function openOfflineCacheSheet(ctx, onUpdated) {
   });
 }
 
-function openNotesOverviewSheet(ctx) {
-  const st = getState();
-  const entries = [];
-  Object.entries(st.notes || {}).forEach(([rid, list]) => {
-    const rep = getReportById(rid);
-    (list || []).forEach((n) => {
-      entries.push({ rid, reportTitle: rep.shortTitle || rep.title, text: n.text, time: n.time });
-    });
-  });
-
-  ctx.openSheet({
-    title: `我的研报批注笔记 (${entries.length})`,
-    bodyHtml: entries.length
-      ? `<div class="guda-noti-list">
-          ${entries
-            .map(
-              (e) => `
-            <button type="button" class="guda-noti-item" data-rid="${escapeHtml(e.rid)}">
-              <div class="guda-noti-top"><span>${escapeHtml(e.text)}</span></div>
-              <div class="guda-noti-time">来源：${escapeHtml(e.reportTitle)} · ${escapeHtml(e.time)}</div>
-            </button>`
-            )
-            .join('')}
-        </div>`
-      : `<div style="padding:16px 8px;text-align:center;color:#6B7280;font-size:12.5px;">暂无批注记录，可在任意研报详情页底部记录划词笔记</div>
-         <button type="button" class="guda-primary-btn" id="goWriteNoteBtn">去研报详情记一条笔记</button>`,
-    onBind: (sheet) => {
-      sheet.querySelectorAll('[data-rid]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          ctx.closeSheet();
-          ctx.navigate('report-detail', { id: btn.getAttribute('data-rid') });
-        });
-      });
-      sheet.querySelector('#goWriteNoteBtn')?.addEventListener('click', () => {
-        ctx.closeSheet();
-        ctx.navigate('report-detail', { id: 'intel-nvda-next' });
-      });
-    }
-  });
-}
-
-function openPerksCardSheet(ctx) {
-  const st = getState();
-  ctx.openSheet({
-    title: '我的研报权益卡',
-    bodyHtml: `
-      <div class="guda-kv-list">
-        <div class="guda-kv-row"><span>当前会员等级</span><strong>${st.user.isPro ? 'Pro 会员（畅读）' : `${escapeHtml(st.user.level)} 普通研究员`}</strong></div>
-        <div class="guda-kv-row"><span>本月可用研报原件额度</span><strong style="color:#059669;">${st.user.isPro ? '无限次' : `${st.user.credits} 份`}</strong></div>
-        <div class="guda-kv-row"><span>累计风向标核验命中</span><strong>${st.user.verifiedCount} 期 · ${escapeHtml(st.user.verifyAccuracy)}</strong></div>
-      </div>
-      <div style="display:flex;gap:10px;">
-        <button type="button" class="guda-secondary-btn" id="goVaneBtn" style="flex:1;">核验赚额度</button>
-        <button type="button" class="guda-primary-btn" id="goProBtn" style="flex:1;">升级 Pro 会员</button>
-      </div>`,
-    onBind: (sheet) => {
-      sheet.querySelector('#goVaneBtn')?.addEventListener('click', () => {
-        ctx.closeSheet();
-        ctx.navigate('vane-verify');
-      });
-      sheet.querySelector('#goProBtn')?.addEventListener('click', () => {
-        ctx.closeSheet();
-        ctx.navigate('vip-pro');
-      });
-    }
-  });
-}
-
 function openCouponSheet(ctx, onUpdated) {
   ctx.openSheet({
     title: '兑换码与研报额度券',
@@ -3263,74 +3199,723 @@ function openCouponSheet(ctx, onUpdated) {
   });
 }
 
-function openAnalystVerifySheet(ctx, onVerified) {
-  const st = getState();
-  ctx.openSheet({
-    title: '研究员实名与机构核验',
-    bodyHtml: st.user.verifiedAnalyst
-      ? `
-        <div class="guda-kv-list">
-          <div class="guda-kv-row"><span>认证状态</span><strong style="color:#059669;">✓ 已通过研究员身份核验</strong></div>
-          <div class="guda-kv-row"><span>所属机构/身份</span><strong>${escapeHtml(st.user.verifyOrg || '独立行业研究员')}</strong></div>
-          <div class="guda-kv-row"><span>主攻赛道</span><strong>${escapeHtml(st.user.verifyFocus || 'AI 算力与半导体')}</strong></div>
-        </div>
-        <button type="button" class="guda-primary-btn" id="closeVerifiedBtn">完成</button>`
-      : `
-        <input class="guda-input" id="verifyOrgInput" placeholder="所属机构/公司名称（如：开源证券研究所）" />
-        <input class="guda-input" id="verifyFocusInput" placeholder="擅长追踪赛道（如：AI 算力、新能源出海）" />
-        <button type="button" class="guda-primary-btn" id="submitVerifyBtn">提交核验并领取 +1 研报额度</button>`,
-    onBind: (sheet) => {
-      sheet.querySelector('#closeVerifiedBtn')?.addEventListener('click', () => ctx.closeSheet());
-      sheet.querySelector('#submitVerifyBtn')?.addEventListener('click', () => {
-        const org = sheet.querySelector('#verifyOrgInput')?.value?.trim() || '独立行业研究员';
-        const focus = sheet.querySelector('#verifyFocusInput')?.value?.trim() || 'AI 算力与半导体';
-        const res = completeAnalystVerify(org, focus);
-        ctx.closeSheet();
-        ctx.toast(res.newlyVerified ? '实名认证成功！核验员标识已激活，+1 研报额度到账' : '已更新认证信息');
-        onVerified?.();
-      });
+/* ------------------------------------------------------------------ */
+/* 15. 个人中心 5 个高定独立二级页面绑定                                  */
+/* ------------------------------------------------------------------ */
+
+function bindRealNameAuth(root, ctx) {
+  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  const formView = root.querySelector('#authFormView');
+  const doneView = root.querySelector('#authDoneView');
+  const nameInput = root.querySelector('#rnName');
+  const idTypeHidden = root.querySelector('#rnIdType');
+  const idNumInput = root.querySelector('#rnIdNum');
+  const idModeTip = root.querySelector('#rnIdModeTip');
+  const idHintEl = root.querySelector('#rnIdHint');
+  const phoneInput = root.querySelector('#rnPhone');
+  const uploadFront = root.querySelector('#rnUploadFront');
+  const uploadBack = root.querySelector('#rnUploadBack');
+  const frontTxt = root.querySelector('#rnFrontTxt');
+  const backTxt = root.querySelector('#rnBackTxt');
+  const agreeBox = root.querySelector('#rnAgreeBox');
+
+  let frontDone = false;
+  let backDone = false;
+
+  const syncModeUi = () => {
+    const auth = getState().user.realNameAuth;
+    const isVerified = Boolean(auth?.verified);
+    formView?.classList.toggle('is-hidden', isVerified);
+    doneView?.classList.toggle('is-hidden', !isVerified);
+    if (isVerified) {
+      const setTxt = (sel, val) => {
+        const el = root.querySelector(sel);
+        if (el) el.textContent = val;
+      };
+      setTxt('#rnCertNo', `CERT NO. ${auth.certNo || 'GD804926'}`);
+      setTxt('#rnDoneName', auth.maskedName || auth.realName || '林*');
+      setTxt('#rnDoneType', auth.idType || '居民身份证');
+      setTxt('#rnDoneId', auth.maskedId || '3101**********2318');
+      setTxt('#rnDonePhone', auth.phone || '138****8000');
+      setTxt('#rnDoneTime', `认证时间：${auth.verifiedAt || '刚刚'}`);
     }
+  };
+
+  const syncIdHint = () => {
+    if (!idHintEl || !idNumInput) return;
+    const val = idNumInput.value.trim().toUpperCase();
+    const t = idTypeHidden?.value || '居民身份证';
+    idHintEl.classList.remove('is-ok', 'is-err');
+    if (!val) {
+      idHintEl.textContent = t === '居民身份证' ? '系统将校验出生年月与末尾校验位格式' : '请输入 6–20 位有效证件号码';
+      return;
+    }
+    const ok =
+      t === '居民身份证'
+        ? /^[1-9]\d{5}(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dX]$/.test(val)
+        : /^[A-Z0-9]{6,20}$/.test(val);
+    idHintEl.classList.add(ok ? 'is-ok' : 'is-err');
+    idHintEl.textContent = ok
+      ? '✓ 证件号码格式校验通过'
+      : t === '居民身份证'
+      ? '✕ 请输入规范的 18 位居民身份证号码'
+      : '✕ 请输入 6–20 位字母或数字证件号';
+  };
+
+  root.querySelectorAll('#rnTypeGroup .rn-type-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      root.querySelectorAll('#rnTypeGroup .rn-type-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const nextType = btn.getAttribute('data-id-type') || '居民身份证';
+      if (idTypeHidden) idTypeHidden.value = nextType;
+      if (idModeTip) idModeTip.textContent = nextType === '居民身份证' ? '18 位身份证号' : `${nextType}号码`;
+      if (idNumInput) {
+        idNumInput.placeholder = nextType === '居民身份证' ? '请输入 18 位居民身份证号码' : `请输入${nextType}号码`;
+      }
+      syncIdHint();
+    });
   });
+
+  idNumInput?.addEventListener('input', syncIdHint);
+
+  uploadFront?.addEventListener('click', () => {
+    frontDone = !frontDone;
+    uploadFront.classList.toggle('is-uploaded', frontDone);
+    if (frontTxt) frontTxt.textContent = frontDone ? '✓ 已上传人像面（已脱敏）' : '点击拍摄 / 选图';
+  });
+
+  uploadBack?.addEventListener('click', () => {
+    backDone = !backDone;
+    uploadBack.classList.toggle('is-uploaded', backDone);
+    if (backTxt) backTxt.textContent = backDone ? '✓ 已上传国徽面（已脱敏）' : '点击拍摄 / 选图';
+  });
+
+  root.querySelector('#rnAgreeRow')?.addEventListener('click', (e) => {
+    const legalLink = e.target.closest('[data-legal]');
+    if (legalLink) {
+      e.stopPropagation();
+      openLegalAgreementSheet(ctx, 'privacy');
+      return;
+    }
+    agreeBox?.classList.toggle('checked');
+  });
+
+  root.querySelector('#rnFillDemo')?.addEventListener('click', () => {
+    if (nameInput) nameInput.value = '林知远';
+    root.querySelector('#rnTypeGroup .rn-type-btn[data-id-type="居民身份证"]')?.click();
+    if (idNumInput) idNumInput.value = '310101199805122318';
+    if (phoneInput) phoneInput.value = '13800138000';
+    frontDone = true;
+    backDone = true;
+    uploadFront?.classList.add('is-uploaded');
+    uploadBack?.classList.add('is-uploaded');
+    if (frontTxt) frontTxt.textContent = '✓ 已上传人像面（已脱敏）';
+    if (backTxt) backTxt.textContent = '✓ 已上传国徽面（已脱敏）';
+    agreeBox?.classList.add('checked');
+    syncIdHint();
+    ctx.toast('已填入测试身份信息，可直接点击提交体验');
+  });
+
+  root.querySelector('#rnSubmitBtn')?.addEventListener('click', () => {
+    if (!agreeBox?.classList.contains('checked')) {
+      ctx.toast('请先阅读并勾选《实名认证隐私协议》');
+      return;
+    }
+    const res = submitRealNameAuth({
+      realName: nameInput?.value || '',
+      idType: idTypeHidden?.value || '居民身份证',
+      idNumber: idNumInput?.value || '',
+      phone: phoneInput?.value || '',
+      idCardFrontUploaded: frontDone,
+      idCardBackUploaded: backDone
+    });
+    if (!res.ok) {
+      ctx.toast(res.message);
+      if (res.field === 'realName') nameInput?.focus();
+      else if (res.field === 'idNumber') {
+        idNumInput?.focus();
+        syncIdHint();
+      } else if (res.field === 'phone') phoneInput?.focus();
+      return;
+    }
+    ctx.toast(res.newlyVerified ? '实名认证成功！+1 研报额度已到账' : '实名认证信息已更新');
+    syncModeUi();
+  });
+
+  root.querySelector('#rnResetBtn')?.addEventListener('click', () => {
+    resetRealNameAuth();
+    if (nameInput) nameInput.value = '';
+    if (idNumInput) idNumInput.value = '';
+    if (phoneInput) phoneInput.value = '';
+    frontDone = false;
+    backDone = false;
+    uploadFront?.classList.remove('is-uploaded');
+    uploadBack?.classList.remove('is-uploaded');
+    if (frontTxt) frontTxt.textContent = '点击拍摄 / 选图';
+    if (backTxt) backTxt.textContent = '点击拍摄 / 选图';
+    agreeBox?.classList.remove('checked');
+    syncIdHint();
+    syncModeUi();
+    ctx.toast('已解除实名认证状态，可重新填报测试');
+  });
+
+  syncModeUi();
 }
 
-function openWelfareSummarySheet(ctx) {
-  const st = getState();
-  ctx.openSheet({
-    title: '我的福利任务清单',
-    bodyHtml: `
-      <div class="guda-kv-list">
-        <div class="guda-kv-row"><span>每日早读连续打卡</span><strong style="color:#059669;">已连续 ${st.user.streakDays} 天</strong></div>
-        <div class="guda-kv-row"><span>风向标核验参与</span><strong>${st.user.verifiedCount} 期（准确率 ${escapeHtml(st.user.verifyAccuracy)}）</strong></div>
-        <div class="guda-kv-row"><span>研究员身份认证</span><strong>${st.user.verifiedAnalyst ? '已完成 (+1 额度)' : '待完成 (+1 额度)'}</strong></div>
-      </div>
-      <button type="button" class="guda-primary-btn" id="welfareGoVane">参与本期风向标赚额度</button>`,
-    onBind: (sheet) => {
-      sheet.querySelector('#welfareGoVane')?.addEventListener('click', () => {
-        ctx.closeSheet();
-        ctx.navigate('vane-verify');
-      });
+function bindSurveyFeedback(root, ctx) {
+  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  const STAR_LABELS = ['', '1分 很不满意', '2分 不太满意', '3分 一般', '4分 比较满意', '5分 非常满意'];
+  const STAR_SVG =
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.42 6.2 20.47l1.11-6.47-4.7-4.58 6.49-.94L12 2.6z"/></svg>';
+
+  const saved = getState().survey || {};
+  const draft = {
+    q1: saved.answers?.q1 || '',
+    q2: saved.answers?.q2 || '',
+    q3: Array.isArray(saved.answers?.q3) ? [...saved.answers.q3] : [],
+    ratings: {
+      morning: Number(saved.answers?.ratings?.morning || 0),
+      vane: Number(saved.answers?.ratings?.vane || 0),
+      search: Number(saved.answers?.ratings?.search || 0),
+      ui: Number(saved.answers?.ratings?.ui || 0)
+    },
+    q4: Array.isArray(saved.answers?.q4) ? [...saved.answers.q4] : [],
+    q5: saved.answers?.q5 || '',
+    q6: saved.answers?.q6 || '功能建议',
+    comment: saved.answers?.comment || '',
+    contact: saved.answers?.contact || ''
+  };
+
+  const formView = root.querySelector('#surveyFormView');
+  const receiptView = root.querySelector('#surveyReceiptView');
+  const progressPill = root.querySelector('#surveyProgressPill');
+  const barFill = root.querySelector('#surveyBarFill');
+  const rewardBadge = root.querySelector('#surveyRewardBadge');
+  const commentEl = root.querySelector('#surveyComment');
+  const contactEl = root.querySelector('#surveyContact');
+  const charCountEl = root.querySelector('#surveyCharCount');
+
+  const syncProgress = () => {
+    const p1 = Boolean(draft.q1 && draft.q2 && draft.q3.length > 0);
+    const p2 = Object.values(draft.ratings).every((v) => v > 0);
+    const p3 = Boolean(draft.q4.length > 0 && draft.q5);
+    const p4 = Boolean((draft.comment || '').trim().length > 0 || (draft.contact || '').trim().length > 0);
+    const done = [p1, p2, p3, p4].filter(Boolean).length;
+    if (progressPill) progressPill.textContent = `完成 ${done}/4 部分`;
+    if (barFill) barFill.style.width = `${done * 25}%`;
+    if (rewardBadge && getState().survey?.rewardClaimed) {
+      rewardBadge.textContent = '✓ 已领 +1 研报额度奖励';
     }
+  };
+
+  const bindSingleGroup = (groupSel, key) => {
+    const group = root.querySelector(groupSel);
+    if (!group) return;
+    const syncBtns = () => {
+      group.querySelectorAll('.sv-opt-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-val') === draft[key]);
+      });
+    };
+    syncBtns();
+    group.querySelectorAll('.sv-opt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        draft[key] = btn.getAttribute('data-val') || '';
+        syncBtns();
+        syncProgress();
+      });
+    });
+  };
+
+  const bindMultiGroup = (groupSel, key, maxLimit = 0) => {
+    const group = root.querySelector(groupSel);
+    if (!group) return;
+    const syncBtns = () => {
+      const set = new Set(draft[key]);
+      group.querySelectorAll('.sv-opt-btn').forEach((btn) => {
+        btn.classList.toggle('active', set.has(btn.getAttribute('data-val')));
+      });
+    };
+    syncBtns();
+    group.querySelectorAll('.sv-opt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-val') || '';
+        const list = draft[key];
+        const idx = list.indexOf(val);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        } else {
+          if (maxLimit > 0 && list.length >= maxLimit) {
+            ctx.toast(`最多可选择 ${maxLimit} 个赛道`);
+            return;
+          }
+          list.push(val);
+        }
+        syncBtns();
+        syncProgress();
+      });
+    });
+  };
+
+  bindSingleGroup('#sq1Group', 'q1');
+  bindSingleGroup('#sq2Group', 'q2');
+  bindMultiGroup('#sq3Group', 'q3', 0);
+  bindMultiGroup('#sq4Group', 'q4', 3);
+  bindSingleGroup('#sq5Group', 'q5');
+  bindSingleGroup('#sq6Group', 'q6');
+
+  root.querySelectorAll('.sv-rate-row').forEach((row) => {
+    const rKey = row.getAttribute('data-rate-key');
+    const starsBox = row.querySelector('.sv-stars');
+    const lblEl = row.querySelector('.sv-rate-label');
+    if (!starsBox || !rKey) return;
+    starsBox.innerHTML = [1, 2, 3, 4, 5]
+      .map((s) => `<button type="button" class="sv-star-btn" data-star="${s}" aria-label="${s}星">${STAR_SVG}</button>`)
+      .join('');
+
+    const syncRow = () => {
+      const cur = Number(draft.ratings[rKey] || 0);
+      starsBox.querySelectorAll('.sv-star-btn').forEach((b) => {
+        const val = Number(b.getAttribute('data-star'));
+        b.classList.toggle('active', val <= cur);
+      });
+      if (lblEl) lblEl.textContent = cur ? STAR_LABELS[cur] : '请点击评分';
+    };
+    syncRow();
+
+    starsBox.querySelectorAll('.sv-star-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        draft.ratings[rKey] = Number(b.getAttribute('data-star'));
+        syncRow();
+        syncProgress();
+      });
+    });
   });
+
+  if (commentEl) {
+    commentEl.value = draft.comment;
+    if (charCountEl) charCountEl.textContent = `${draft.comment.length} / 300`;
+    commentEl.addEventListener('input', () => {
+      draft.comment = commentEl.value;
+      if (charCountEl) charCountEl.textContent = `${draft.comment.length} / 300`;
+      syncProgress();
+    });
+  }
+  if (contactEl) {
+    contactEl.value = draft.contact;
+    contactEl.addEventListener('input', () => {
+      draft.contact = contactEl.value;
+      syncProgress();
+    });
+  }
+
+  const showReceipt = (surveyRecord) => {
+    formView?.classList.add('is-hidden');
+    receiptView?.classList.remove('is-hidden');
+    if (progressPill) progressPill.textContent = '已完成 4/4';
+    if (barFill) barFill.style.width = '100%';
+    const ans = surveyRecord?.answers || draft;
+    const avg = (
+      (Number(ans.ratings?.morning || 5) +
+        Number(ans.ratings?.vane || 5) +
+        Number(ans.ratings?.search || 5) +
+        Number(ans.ratings?.ui || 5)) /
+      4
+    ).toFixed(1);
+    const doneTime = root.querySelector('#surveyDoneTime');
+    if (doneTime) doneTime.textContent = surveyRecord?.submittedAt || '刚刚';
+    const summaryEl = root.querySelector('#surveySummaryList');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="sv-summary-row"><span>第一部分 · 身份频次</span><strong>${escapeHtml(ans.q1)} · ${escapeHtml(ans.q2)}</strong></div>
+        <div class="sv-summary-row"><span>第一部分 · 使用场景</span><strong>${escapeHtml((ans.q3 || []).join('、'))}</strong></div>
+        <div class="sv-summary-row"><span>第二部分 · 功能综合评分</span><strong style="color:#059669;">${avg} / 5.0 分</strong></div>
+        <div class="sv-summary-row"><span>第三部分 · 最想增补赛道</span><strong>${escapeHtml((ans.q4 || []).join('、'))}</strong></div>
+        <div class="sv-summary-row"><span>第三部分 · 期待功能</span><strong>${escapeHtml(ans.q5)}</strong></div>
+        <div class="sv-summary-row"><span>第四部分 · 反馈与建议</span><strong>[${escapeHtml(ans.q6)}] ${escapeHtml((ans.comment || '').trim() || '暂无额外文字说明')}</strong></div>
+      `;
+    }
+  };
+
+  root.querySelector('#surveySubmitBtn')?.addEventListener('click', () => {
+    const focusSection = (secNum, msg) => {
+      root.querySelector(`[data-section="${secNum}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      ctx.toast(msg);
+    };
+    if (!draft.q1) return focusSection(1, '请在第一部分选择您的职业/身份');
+    if (!draft.q2) return focusSection(1, '请在第一部分选择每周阅读频次');
+    if (!draft.q3.length) return focusSection(1, '请在第一部分至少勾选 1 个常用场景');
+    if (!Object.values(draft.ratings).every((v) => v > 0)) {
+      return focusSection(2, '请完成第二部分全部 4 项核心功能的星级评价');
+    }
+    if (!draft.q4.length) return focusSection(3, '请在第三部分至少选择 1 个期待新增信源的赛道');
+    if (!draft.q5) return focusSection(3, '请在第三部分选择下版本最期待的功能');
+
+    const res = submitSurveyFeedback(draft);
+    ctx.toast(res.firstReward ? '感谢参与调研！+1 研报原件额度已发放到账户' : '调研问卷已更新存档');
+    showReceipt(res.survey);
+  });
+
+  root.querySelector('#surveyBackProfileBtn')?.addEventListener('click', () => ctx.navigate('profile'));
+  root.querySelector('#surveyEditBtn')?.addEventListener('click', () => {
+    receiptView?.classList.add('is-hidden');
+    formView?.classList.remove('is-hidden');
+    syncProgress();
+  });
+
+  if (saved.submitted && saved.answers) {
+    showReceipt(saved);
+  } else {
+    syncProgress();
+  }
 }
 
-function openAboutGudaSheet(ctx) {
-  ctx.openSheet({
-    title: '关于咕哒情报 v2.4.0',
-    bodyHtml: `
-      <div class="guda-kv-list">
-        <div class="guda-kv-row"><span>产品定位</span><strong>一手情报 · 交叉核验 · 早八速递</strong></div>
-        <div class="guda-kv-row"><span>数据持久化</span><strong>本地 LocalStorage 实时存储</strong></div>
-        <div class="guda-kv-row"><span>演示状态</span><strong>全部功能本地离线可体验，无收费扣款</strong></div>
-      </div>
-      <button type="button" class="guda-secondary-btn" id="aboutResetDemo">恢复默认演示数据</button>`,
-    onBind: (sheet) => {
-      sheet.querySelector('#aboutResetDemo')?.addEventListener('click', () => {
-        resetDemoData();
-        ctx.closeSheet();
-        ctx.toast('已恢复默认演示数据');
-        ctx.navigate('home', {}, { replace: true });
+function bindMyPerks(root, ctx) {
+  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  const PERK_ITEMS = [
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>',
+      bg: '#DCFCE7',
+      title: '研报原件解锁',
+      desc: '行业一手深度原件全文精读',
+      route: 'report-detail',
+      proOnly: false
+    },
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0284C7" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
+      bg: '#E0F2FE',
+      title: '早八语音全集',
+      desc: '通勤倍速听简报与每日回溯',
+      route: 'morning-brief',
+      proOnly: false
+    },
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>',
+      bg: '#FEF3C7',
+      title: '风向标往期复盘',
+      desc: '查看历期定论与核验员佐证',
+      route: 'vane-history',
+      proOnly: false
+    },
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7C3AED" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2" fill="#EDE9FE"/><circle cx="15" cy="12" r="2" fill="#EDE9FE"/><circle cx="10" cy="17" r="2" fill="#EDE9FE"/></svg>',
+      bg: '#EDE9FE',
+      title: '高级多维筛选',
+      desc: '按赛道/核验状态交叉检索',
+      route: 'search-filter',
+      proOnly: false
+    },
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#DB2777" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="#DB2777"/></svg>',
+      bg: '#FCE7F3',
+      title: '无限 RSS 信源',
+      desc: '导入外部机构信源早八直推',
+      route: 'source-manage',
+      proOnly: true
+    },
+    {
+      svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4F46E5" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+      bg: '#E0E7FF',
+      title: '专属专题收藏夹',
+      desc: '结构化沉淀跟踪脉络与批注',
+      route: 'collections',
+      proOnly: false
+    }
+  ];
+
+  const renderPerks = () => {
+    const st = getState();
+    const heroCard = root.querySelector('#pkHeroCard');
+    const tierPill = root.querySelector('#pkTierPill');
+    const cardNo = root.querySelector('#pkCardNo');
+    const bigTitle = root.querySelector('#pkBigTitle');
+    const bigSub = root.querySelector('#pkBigSub');
+    const heroCta = root.querySelector('#pkHeroCta');
+
+    if (heroCard) {
+      heroCard.classList.toggle('is-pro', Boolean(st.user.isPro));
+      heroCard.classList.toggle('is-free', !st.user.isPro);
+    }
+    if (tierPill) tierPill.textContent = st.user.isPro ? 'GUDA PRO · 尊享畅读卡' : `${st.user.level} 研究员权益卡`;
+    if (cardNo) cardNo.textContent = `NO. GD2026 ${st.user.uid}`;
+    if (bigTitle) bigTitle.textContent = st.user.isPro ? '无限畅读全站原件' : `可用 ${st.user.credits} 份研报额度`;
+    if (bigSub) {
+      bigSub.textContent = st.user.isPro
+        ? `当前套餐：${st.user.proPlan || 'Pro 会员'} · 全站特权已激活`
+        : '打卡、实名核验或调研均可免费领额度';
+    }
+    if (heroCta) heroCta.textContent = st.user.isPro ? '管理会员' : '升级 Pro';
+
+    const setTxt = (sel, txt) => {
+      const el = root.querySelector(sel);
+      if (el) el.textContent = txt;
+    };
+    setTxt('#pkStatCredits', st.user.isPro ? '无限次' : `${st.user.credits} 份`);
+    setTxt('#pkStatVane', `${st.user.verifiedCount} 期 · ${st.user.verifyAccuracy}`);
+    setTxt('#pkStatPerks', `${st.user.isPro ? 6 : 5} / 6 项`);
+
+    const matrixEl = root.querySelector('#pkMatrix');
+    if (matrixEl) {
+      matrixEl.innerHTML = PERK_ITEMS.map((item) => {
+        const unlocked = !item.proOnly || st.user.isPro;
+        return `
+          <button type="button" class="pk-item-card" data-go="${escapeHtml(item.route)}">
+            <div class="pk-item-top">
+              <span class="pk-ico" style="background:${item.bg};">${item.svg}</span>
+              <span class="pk-badge ${unlocked ? 'is-on' : 'is-lock'}">${unlocked ? '已生效' : 'Pro 畅享'}</span>
+            </div>
+            <div class="pk-item-name">${escapeHtml(item.title)}</div>
+            <div class="pk-item-desc">${escapeHtml(item.desc)}</div>
+          </button>`;
+      }).join('');
+      matrixEl.querySelectorAll('[data-go]').forEach((btn) => {
+        btn.addEventListener('click', () => ctx.navigate(btn.getAttribute('data-go')));
       });
     }
+
+    const tasks = [
+      {
+        id: 'signin',
+        title: '每日早读签到打卡',
+        sub: st.user.signedInToday ? `今日已打卡 · 连续 ${st.user.streakDays} 天` : '奖励 +2 份研报额度（点击立即打卡）',
+        done: Boolean(st.user.signedInToday),
+        btnText: st.user.signedInToday ? '✓ 已完成' : '立即打卡'
+      },
+      {
+        id: 'auth',
+        title: '完成个人实名认证',
+        sub: st.user.realNameAuth?.verified ? '已通过加密实名核验 (+1 份已领)' : '认证即赠 +1 研报额度与风向标标识',
+        done: Boolean(st.user.realNameAuth?.verified || st.user.verifiedAnalyst),
+        btnText: st.user.realNameAuth?.verified || st.user.verifiedAnalyst ? '已认证' : '去认证'
+      },
+      {
+        id: 'vane',
+        title: '参与本期风向标表态',
+        sub: st.vaneVotes?.userChoice ? '本期已表态，等待到期定论发奖' : '参与核验并佐证可获 +1 研报额度',
+        done: st.vaneVotes?.userChoice !== null,
+        btnText: st.vaneVotes?.userChoice !== null ? '✓ 已表态' : '去表态'
+      },
+      {
+        id: 'survey',
+        title: '完成 4 部分体验调研问卷',
+        sub: st.survey?.rewardClaimed ? '已完成调研并领取 +1 研报额度' : '约 2 分钟完成全部 4 部分即可领 +1 份',
+        done: Boolean(st.survey?.rewardClaimed),
+        btnText: st.survey?.rewardClaimed ? '✓ 已领奖' : '去填写'
+      }
+    ];
+
+    const taskList = root.querySelector('#pkTaskList');
+    if (taskList) {
+      taskList.innerHTML = tasks
+        .map(
+          (t) => `
+          <div class="pk-task-row">
+            <div>
+              <div class="pk-task-title">${escapeHtml(t.title)}</div>
+              <div class="pk-task-sub">${escapeHtml(t.sub)}</div>
+            </div>
+            <button type="button" class="pk-task-btn ${t.done ? 'done' : 'go'}" data-task="${t.id}">${escapeHtml(t.btnText)}</button>
+          </div>`
+        )
+        .join('');
+      taskList.querySelectorAll('[data-task]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tid = btn.getAttribute('data-task');
+          if (tid === 'signin') {
+            if (signInDaily()) {
+              ctx.toast('早读签到成功！+2 研报额度已入账');
+              renderPerks();
+            } else {
+              ctx.toast('今日已签到打卡');
+            }
+          } else if (tid === 'auth') {
+            ctx.navigate('realname-auth');
+          } else if (tid === 'vane') {
+            ctx.navigate('vane-verify');
+          } else if (tid === 'survey') {
+            ctx.navigate('survey-feedback');
+          }
+        });
+      });
+    }
+
+    const logs = st.user.creditLogs || [];
+    setTxt('#pkLogCount', `共 ${logs.length} 条`);
+    const logList = root.querySelector('#pkLogList');
+    if (logList) {
+      logList.innerHTML = logs.length
+        ? logs
+            .map(
+              (l) => `
+          <div class="pk-log-row">
+            <div>
+              <div class="pk-log-title">${escapeHtml(l.title)}</div>
+              <div class="pk-log-time">${escapeHtml(l.time)}</div>
+            </div>
+            <span class="pk-log-delta ${l.type === 'spend' ? 'minus' : 'plus'}">${escapeHtml(l.delta)}</span>
+          </div>`
+            )
+            .join('')
+        : '<div style="text-align:center;color:#9CA3AF;font-size:12px;padding:12px;">暂无变动明细</div>';
+    }
+  };
+
+  root.querySelector('#pkHeroCta')?.addEventListener('click', () => ctx.navigate('vip-pro'));
+  root.querySelector('#perksCouponBtn')?.addEventListener('click', () => openCouponSheet(ctx, renderPerks));
+  renderPerks();
+}
+
+function bindMyNotes(root, ctx) {
+  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  const composer = root.querySelector('#noteComposerCard');
+  const repSelect = root.querySelector('#noteReportSelect');
+  const quoteInput = root.querySelector('#noteQuoteInput');
+  const bodyInput = root.querySelector('#noteBodyInput');
+  const filterRow = root.querySelector('#notesFilterRow');
+  const listEl = root.querySelector('#notesList');
+  const emptyEl = root.querySelector('#notesEmptyCard');
+
+  if (repSelect) {
+    repSelect.innerHTML = getState()
+      .intelItems.map((i) => `<option value="${escapeHtml(i.id)}">[${escapeHtml(i.category)}] ${escapeHtml(i.shortTitle || i.title)}</option>`)
+      .join('');
+  }
+
+  let activeCat = '全部';
+
+  const openComposer = (show = true) => {
+    composer?.classList.toggle('is-hidden', !show);
+    if (show) bodyInput?.focus();
+  };
+
+  const renderNotes = () => {
+    const allNotes = getAllNotesFlat();
+    const reportIds = new Set(allNotes.map((n) => n.reportId));
+    const totalEl = root.querySelector('#ntTotalCount');
+    const repCntEl = root.querySelector('#ntReportCount');
+    const latestEl = root.querySelector('#ntLatestTime');
+    if (totalEl) totalEl.textContent = `${allNotes.length} 条`;
+    if (repCntEl) repCntEl.textContent = `${reportIds.size} 篇`;
+    if (latestEl) latestEl.textContent = allNotes[0]?.time || '暂无';
+
+    const cats = ['全部', ...Array.from(new Set(allNotes.map((n) => n.category)))];
+    if (!cats.includes(activeCat)) activeCat = '全部';
+    if (filterRow) {
+      filterRow.classList.toggle('is-hidden', allNotes.length === 0);
+      filterRow.innerHTML = cats
+        .map((c) => `<button type="button" class="nt-chip ${c === activeCat ? 'active' : ''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`)
+        .join('');
+      filterRow.querySelectorAll('.nt-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCat = btn.getAttribute('data-cat') || '全部';
+          renderNotes();
+        });
+      });
+    }
+
+    const filtered = activeCat === '全部' ? allNotes : allNotes.filter((n) => n.category === activeCat);
+    if (emptyEl) emptyEl.classList.toggle('is-hidden', filtered.length > 0);
+    if (listEl) {
+      listEl.classList.toggle('is-hidden', filtered.length === 0);
+      listEl.innerHTML = filtered
+        .map(
+          (n) => `
+          <article class="nt-card">
+            <div class="nt-card-top">
+              <div class="nt-rep-title">${escapeHtml(n.reportTitle)}</div>
+              <span class="nt-cat-pill">${escapeHtml(n.category)}</span>
+            </div>
+            ${n.quote ? `<div class="nt-quote">“${escapeHtml(n.quote)}”</div>` : ''}
+            <div class="nt-body">${escapeHtml(n.text)}</div>
+            <div class="nt-foot">
+              <span>${escapeHtml(n.time)}</span>
+              <div class="nt-actions">
+                <button type="button" class="nt-act-btn go" data-go-rid="${escapeHtml(n.reportId)}">查看原研报</button>
+                <button type="button" class="nt-act-btn" data-copy-text="${escapeHtml(n.text)}">复制</button>
+                <button type="button" class="nt-act-btn del" data-del-rid="${escapeHtml(n.reportId)}" data-del-nid="${escapeHtml(n.noteId)}">删除</button>
+              </div>
+            </div>
+          </article>`
+        )
+        .join('');
+
+      listEl.querySelectorAll('[data-go-rid]').forEach((btn) => {
+        btn.addEventListener('click', () => ctx.navigate('report-detail', { id: btn.getAttribute('data-go-rid') }));
+      });
+      listEl.querySelectorAll('[data-copy-text]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.getAttribute('data-copy-text') || '';
+          try {
+            navigator.clipboard?.writeText(t);
+          } catch {
+            /* 忽略 */
+          }
+          ctx.toast('已复制批注内容');
+        });
+      });
+      listEl.querySelectorAll('[data-del-nid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rid = btn.getAttribute('data-del-rid');
+          const nid = btn.getAttribute('data-del-nid');
+          if (deleteReportNote(rid, nid)) {
+            ctx.toast('已删除该条批注');
+            renderNotes();
+          }
+        });
+      });
+    }
+  };
+
+  root.querySelector('#notesToggleComposeBtn')?.addEventListener('click', () => {
+    openComposer(composer?.classList.contains('is-hidden'));
+  });
+  root.querySelector('#noteCancelCompose')?.addEventListener('click', () => openComposer(false));
+  root.querySelector('#ntEmptyWriteBtn')?.addEventListener('click', () => openComposer(true));
+  root.querySelector('#ntEmptyBrowseBtn')?.addEventListener('click', () => ctx.navigate('home'));
+
+  root.querySelector('#noteSaveBtn')?.addEventListener('click', () => {
+    const rid = repSelect?.value || getState().intelItems[0]?.id;
+    const text = bodyInput?.value?.trim() || '';
+    const quote = quoteInput?.value?.trim() || '';
+    if (!text) {
+      ctx.toast('请先填写批注内容');
+      bodyInput?.focus();
+      return;
+    }
+    if (addReportNote(rid, text, quote)) {
+      if (bodyInput) bodyInput.value = '';
+      if (quoteInput) quoteInput.value = '';
+      openComposer(false);
+      activeCat = '全部';
+      renderNotes();
+      ctx.toast('已保存到我的研报批注');
+    }
+  });
+
+  renderNotes();
+}
+
+function bindAboutGuda(root, ctx) {
+  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  root.querySelector('#abCheckVer')?.addEventListener('click', () => {
+    ctx.toast('当前已是最新版本 v1.0.0（Build 202612）');
+  });
+  root.querySelector('#abStorageRow')?.addEventListener('click', () => {
+    ctx.toast('全部资料、收藏与笔记安全保存在当前设备 LocalStorage');
+  });
+  root.querySelectorAll('[data-ab-legal]').forEach((row) => {
+    row.addEventListener('click', () => {
+      openLegalAgreementSheet(ctx, row.getAttribute('data-ab-legal') || 'user');
+    });
+  });
+  root.querySelector('#aboutResetBtn')?.addEventListener('click', () => {
+    resetDemoData();
+    ctx.toast('已恢复默认演示数据');
+    ctx.navigate('home', {}, { replace: true });
   });
 }
 
@@ -3488,26 +4073,6 @@ function openSettingsSheet(ctx) {
   });
 }
 
-function openFeedbackSheet(ctx) {
-  ctx.openSheet({
-    title: '意见反馈与产品共创',
-    bodyHtml: `
-      <textarea class="guda-textarea" id="fbText" placeholder="欢迎告诉我们您希望增加的一手机构信源或功能建议..."></textarea>
-      <button type="button" class="guda-primary-btn" id="sendFbBtn">提交反馈</button>`,
-    onBind: (sheet) => {
-      sheet.querySelector('#sendFbBtn')?.addEventListener('click', () => {
-        const val = sheet.querySelector('#fbText')?.value?.trim();
-        if (!val) {
-          ctx.toast('请填写建议内容');
-          return;
-        }
-        ctx.closeSheet();
-        ctx.toast('感谢您的反馈！咕哒团队已收到');
-      });
-    }
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /* 主调度入口                                                          */
 /* ------------------------------------------------------------------ */
@@ -3541,6 +4106,21 @@ export function bindPageInteractions(effectivePageId, rootEl, ctx) {
       break;
     case 'profile':
       bindProfile(rootEl, ctx);
+      break;
+    case 'realname-auth':
+      bindRealNameAuth(rootEl, ctx);
+      break;
+    case 'survey-feedback':
+      bindSurveyFeedback(rootEl, ctx);
+      break;
+    case 'my-perks':
+      bindMyPerks(rootEl, ctx);
+      break;
+    case 'my-notes':
+      bindMyNotes(rootEl, ctx);
+      break;
+    case 'about-guda':
+      bindAboutGuda(rootEl, ctx);
       break;
     case 'search-input':
       bindSearchInput(rootEl, ctx);

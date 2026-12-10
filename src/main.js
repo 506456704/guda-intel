@@ -134,8 +134,11 @@ const NAV_DEFS = [
 /* Toast & 模态抽屉                                                    */
 /* ------------------------------------------------------------------ */
 
+let lastToastAt = 0;
+
 function showToast(msg) {
   if (!toastRoot || !msg) return;
+  lastToastAt = Date.now();
   const node = document.createElement('div');
   node.className = 'guda-toast';
   node.textContent = msg;
@@ -258,6 +261,9 @@ function renderBottomNav(activeTabKey) {
 
 function renderCurrentRoute() {
   closeSheet();
+  if (toastRoot && Date.now() - lastToastAt > 120) {
+    toastRoot.innerHTML = '';
+  }
   const effectiveId = resolveEffectivePageId(runtime.route);
   const tpl = ALL_PAGE_TEMPLATES[effectiveId] || ALL_PAGE_TEMPLATES[DEFAULT_ROUTE];
 
