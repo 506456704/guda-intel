@@ -17,7 +17,32 @@ function createInitialState() {
       uid: '804926',
       role: '行业研究员',
       level: 'LV.3',
+      avatar: '',
+      gender: '男',
+      region: '上海',
+      org: '咕哒研究院',
+      jobTitle: '资深行业研究员',
+      bio: '跟踪 AI 算力与半导体供应链，偏好订单能见度与产能瓶颈的交叉点。',
+      phone: '138****6621',
+      email: '',
       topics: ['AI 算力', '半导体', '新能源', '全球宏观'],
+      industryWeights: {
+        'AI 算力': 5,
+        '半导体': 4,
+        '新能源': 3,
+        '全球宏观': 3,
+        '生物医药': 2,
+        '消费与出海': 2
+      },
+      prefFlags: {
+        verifiedFirst: true,
+        muteUnfollowedAlerts: false
+      },
+      campaignClaimed: false,
+      radarSubscribedSectors: ['AI 算力'],
+      followedTopicIds: ['ai-chip', 'semi-chain'],
+      weeklySubscribed: true,
+      weeklyCachedIds: ['wk-49'],
       isPro: false,
       proPlan: null,
       signedInToday: false,
@@ -237,6 +262,7 @@ function createInitialState() {
         verified: true,
         isBrief: true,
         isSourceDoc: true,
+        isReport: true,
         folderId: 'ai-chip',
         folderName: 'AI 算力与芯片追踪',
         thumb: 'assets/extracted/img_eeadb9f6b4e0.jpg',
@@ -290,6 +316,7 @@ function createInitialState() {
         verified: true,
         isBrief: true,
         isSourceDoc: true,
+        isReport: true,
         folderId: 'macro-finance',
         folderName: '全球宏观与央行',
         thumb: 'assets/extracted/img_bf8fd8bd73b2.jpg',
@@ -328,7 +355,7 @@ function createInitialState() {
       {
         id: 'intel-eu-ev',
         title: '欧洲新能源车关税新政落地，头部车企本地化建厂进度追踪',
-        shortTitle: '欧洲新能源车关税新政落地，头部车企本地化建厂进度追踪',
+        shortTitle: '欧洲新能源关税新政落地，车企本土建厂进度追踪',
         summary: '东欧组装基地明年一季度投产，CKD 散件出口与本地电芯配套并行，单车成本影响可控。',
         category: '新能源',
         subCategories: ['新能源', '产业出海'],
@@ -343,6 +370,7 @@ function createInitialState() {
         verified: true,
         isBrief: true,
         isSourceDoc: false,
+        isReport: true,
         folderId: 'ev-overseas',
         folderName: '新能源出海台账',
         thumb: 'assets/extracted/img_199a2b3fe678.jpg',
@@ -396,6 +424,7 @@ function createInitialState() {
         verified: true,
         isBrief: true,
         isSourceDoc: true,
+        isReport: true,
         folderId: 'ai-chip',
         folderName: 'AI 算力与芯片追踪',
         thumb: 'assets/media/chip-photo.jpg',
@@ -448,6 +477,7 @@ function createInitialState() {
         verified: false,
         isBrief: true,
         isSourceDoc: false,
+        isReport: false,
         folderId: 'ai-chip',
         folderName: 'AI 算力与芯片追踪',
         thumb: 'assets/extracted/img_f2dbafff3d4c.jpg',
@@ -498,8 +528,9 @@ function createInitialState() {
         timeLabel: '2天前',
         rankTag: '# 开发者关注',
         verified: true,
-        isBrief: false,
+        isBrief: true,
         isSourceDoc: false,
+        isReport: false,
         folderId: 'ai-chip',
         folderName: 'AI 算力与芯片追踪',
         thumb: 'assets/extracted/img_1adcfece5872.jpg',
@@ -544,6 +575,7 @@ function createInitialState() {
         verified: true,
         isBrief: false,
         isSourceDoc: true,
+        isReport: true,
         folderId: 'macro-finance',
         folderName: '全球宏观与央行',
         thumb: 'assets/extracted/img_d4c2b9735901.jpg',
@@ -575,12 +607,99 @@ function createInitialState() {
       }
     ],
     folders: [
-      { id: 'ai-chip', name: 'AI 算力与芯片追踪', tag: '硬核芯片', theme: 'folder-red', cover: 'assets/extracted/img_eeadb9f6b4e0.jpg', count: 4, updated: '今日更新', desc: '聚焦算力芯片架构、封装产能与液冷散热供应链一线情报。' },
-      { id: 'ev-overseas', name: '新能源出海台账', tag: '产业出海', theme: 'folder-orange', cover: 'assets/extracted/img_82b2f0f2ce64.jpg', count: 1, updated: '3天前', desc: '追踪欧洲与东南亚新能源整车及电池本地化建厂进度。' },
-      { id: 'macro-finance', name: '全球宏观与央行', tag: '宏观金融', theme: 'folder-blue', cover: 'assets/extracted/img_d4c2b9735901.jpg', count: 2, updated: '上周', desc: '汇集各国央行流动性工具、汇率与头部固收团队纪要。' },
-      { id: 'consumer-channel', name: '消费龙头渠道调研', tag: '消费动销', theme: 'folder-rose', cover: 'assets/extracted/img_4ea18a7dacb3.jpg', count: 2, updated: '2天前', desc: '跟踪白酒、家电与商超终端动销及渠道库存拐点。' },
-      { id: 'aerospace-frontier', name: '商业航天与机器人', tag: '硬核前沿', theme: 'folder-indigo', cover: 'assets/media/topic_cover_datacenter.png', count: 3, updated: '昨日更新', desc: '聚焦低轨卫星组网、人形机器人灵巧手与算力基础设施。' },
+      { id: 'ai-chip', name: 'AI 算力与芯片追踪', tag: '硬核芯片', theme: 'folder-red', cover: 'assets/extracted/img_eeadb9f6b4e0.jpg', count: 4, updated: '今日更新', desc: '聚焦算力芯片、先进封装与液冷散热供应链一线情报。' },
+      { id: 'ev-overseas', name: '新能源出海台账', tag: '产业出海', theme: 'folder-orange', cover: 'assets/extracted/img_82b2f0f2ce64.jpg', count: 1, updated: '3天前', desc: '追踪欧洲与东南亚整车出海及本地建厂。' },
+      { id: 'macro-finance', name: '全球宏观与央行', tag: '宏观金融', theme: 'folder-blue', cover: 'assets/extracted/img_d4c2b9735901.jpg', count: 2, updated: '上周', desc: '汇集各国央行流动性工具、汇率与固收纪要。' },
+      { id: 'consumer-channel', name: '消费龙头渠道调研', tag: '消费动销', theme: 'folder-rose', cover: 'assets/extracted/img_4ea18a7dacb3.jpg', count: 2, updated: '2天前', desc: '跟踪白酒、家电与商超终端动销及库存拐点。' },
+      { id: 'aerospace-frontier', name: '商业航天与机器人', tag: '硬核前沿', theme: 'folder-indigo', cover: 'assets/extracted/img_eeadb9f6b4e0.jpg', count: 3, updated: '昨日更新', desc: '聚焦低轨卫星、具身机器人与算力基建。' },
       { id: 'semi-chain', name: '先进封装与供应链', tag: '半导体链', theme: 'folder-emerald', cover: 'assets/media/chip-photo.jpg', count: 2, updated: '今日更新', desc: '深入拆解 CoWoS-L、HBM4 测试良率与晶圆设备交付节奏。' }
+    ],
+    weeklyIssues: [
+      {
+        id: 'wk-49',
+        issueNo: 49,
+        dateRange: '12.02 – 12.06',
+        publishDate: '12-06 周五',
+        tag: 'AI 算力',
+        title: 'GB300 液冷机柜招标加速与北美云厂 CapEx 复盘',
+        cover: 'assets/extracted/img_eeadb9f6b4e0.jpg',
+        readMinutes: 6,
+        wordCount: '4.2千字',
+        highlights: [
+          '北美四大云厂 Q1 液冷招标占比升至 58%，单柜价值量上行约 26%。',
+          '微软与 Meta 上修明年整柜交付指引，铜缆与电源排产持续趋紧。',
+          '国内冷板验证节点前移至 1 月，头部模组厂海外认证壁垒走高。'
+        ],
+        relatedReportIds: ['intel-nvda-next', 'intel-cowos-hbm']
+      },
+      {
+        id: 'wk-48',
+        issueNo: 48,
+        dateRange: '11.25 – 11.29',
+        publishDate: '11-29 周五',
+        tag: '宏观政策',
+        title: '央行新流动性工具落地后的债市与外资回流拆解',
+        cover: 'assets/extracted/img_bf8fd8bd73b2.jpg',
+        readMinutes: 5,
+        wordCount: '3.6千字',
+        highlights: [
+          '新设买断式逆回购平抑跨月资金波动，隔夜利率锚定在 1.65% 附近震荡收敛。',
+          '长久期国债供给节奏已被险资与银行自营平稳承接，信用利差继续收窄。',
+          '东南亚及中东主权长线资金连续三周净流入中国现金牛与出海工业龙头。'
+        ],
+        relatedReportIds: ['intel-pboc-liquidity', 'intel-foreign-flow']
+      },
+      {
+        id: 'wk-47',
+        issueNo: 47,
+        dateRange: '11.18 – 11.22',
+        publishDate: '11-22 周五',
+        tag: '产业出海',
+        title: '欧洲新能源关税终裁与东欧 CKD 本土建厂账本',
+        cover: 'assets/extracted/img_199a2b3fe678.jpg',
+        readMinutes: 7,
+        wordCount: '4.8千字',
+        highlights: [
+          '欧盟确认满足本土装配增值率的东欧 CKD 产线适用豁免规则，单车净利弹性回升。',
+          '匈牙利与波兰工业园本土电芯配套提速，明年 Q2 起欧洲市场份额有望迎来二次爬坡。',
+          '整车厂与上游结构件企业开启联合出海定价，摊薄跨境物流与人工成本。'
+        ],
+        relatedReportIds: ['intel-eu-ev']
+      },
+      {
+        id: 'wk-46',
+        issueNo: 46,
+        dateRange: '11.11 – 11.15',
+        publishDate: '11-15 周五',
+        tag: 'AI 算力',
+        title: 'CoWoS-L 良率拐点与 HBM4 供应格局',
+        cover: 'assets/media/chip-photo.jpg',
+        readMinutes: 6,
+        wordCount: '3.9千字',
+        highlights: [
+          '台积电嘉义新厂装机进度超预期半个月，CoWoS-L 封装良率稳定跨过 91% 商业线。',
+          'HBM4 12 层堆叠混合键合测试耗时明显增加，上游量测与贴片机台交期维持高位。',
+          'OSAT 外溢订单持续分流至头部封测厂，基板与载板稼动率环比改善 11 个百分点。'
+        ],
+        relatedReportIds: ['intel-cowos-hbm', 'intel-claude-next']
+      },
+      {
+        id: 'wk-45',
+        issueNo: 45,
+        dateRange: '11.04 – 11.08',
+        publishDate: '11-08 周五',
+        tag: '硬核前沿',
+        title: '头部模型多模态推理降本与端侧部署实测',
+        cover: 'assets/extracted/img_f2dbafff3d4c.jpg',
+        readMinutes: 5,
+        wordCount: '3.4千字',
+        highlights: [
+          '新一代推理模型通过投机采样与 KV-Cache 压缩，百万 token 综合推理成本再降 38%。',
+          '端侧 Agent 在办公长文档、多图对比与代码审查场景调用频次环比增长 2.4 倍。',
+          '算力中心从纯预训练集群转向「预训练 + 低延迟推理集群」双轨 CapEx 分配。'
+        ],
+        relatedReportIds: ['intel-gemini-bf', 'intel-claude-next']
+      }
     ],
     folderItemMap: {
       'ai-chip': ['intel-nvda-next', 'intel-cowos-hbm', 'intel-claude-next', 'intel-gemini-bf'],
@@ -659,6 +778,30 @@ function loadState() {
     if (!Array.isArray(mergedUser.offlineIds)) mergedUser.offlineIds = base.user.offlineIds;
     if (!Array.isArray(mergedUser.followedSources)) mergedUser.followedSources = base.user.followedSources;
     if (!Array.isArray(mergedUser.redeemedCoupons)) mergedUser.redeemedCoupons = [];
+    if (!Array.isArray(mergedUser.topics) || !mergedUser.topics.length) mergedUser.topics = base.user.topics;
+    mergedUser.industryWeights =
+      parsed.user?.industryWeights && typeof parsed.user.industryWeights === 'object'
+        ? { ...base.user.industryWeights, ...parsed.user.industryWeights }
+        : { ...base.user.industryWeights };
+    mergedUser.prefFlags =
+      parsed.user?.prefFlags && typeof parsed.user.prefFlags === 'object'
+        ? { ...base.user.prefFlags, ...parsed.user.prefFlags }
+        : { ...base.user.prefFlags };
+    if (typeof mergedUser.campaignClaimed !== 'boolean') {
+      mergedUser.campaignClaimed = base.user.campaignClaimed;
+    }
+    if (!Array.isArray(mergedUser.radarSubscribedSectors)) {
+      mergedUser.radarSubscribedSectors = base.user.radarSubscribedSectors;
+    }
+    if (!Array.isArray(mergedUser.followedTopicIds)) {
+      mergedUser.followedTopicIds = base.user.followedTopicIds;
+    }
+    if (typeof mergedUser.weeklySubscribed !== 'boolean') {
+      mergedUser.weeklySubscribed = base.user.weeklySubscribed;
+    }
+    if (!Array.isArray(mergedUser.weeklyCachedIds)) {
+      mergedUser.weeklyCachedIds = base.user.weeklyCachedIds;
+    }
     mergedUser.realNameAuth =
       parsed.user?.realNameAuth && typeof parsed.user.realNameAuth === 'object'
         ? { ...base.user.realNameAuth, ...parsed.user.realNameAuth }
@@ -688,6 +831,26 @@ function loadState() {
       const extras = (base.folders || []).filter((f) => !existingIds.has(f.id));
       mergedFolders = [...enriched, ...extras];
     }
+    const baseIntelById = new Map((base.intelItems || []).map((item) => [item.id, item]));
+    let mergedIntelItems = base.intelItems;
+    if (Array.isArray(parsed.intelItems) && parsed.intelItems.length) {
+      const enrichedIntel = parsed.intelItems.map((item) => {
+        const def = baseIntelById.get(item.id);
+        return def
+          ? {
+              ...def,
+              ...item,
+              isReport: def.isReport,
+              isBrief: def.isBrief,
+              isSourceDoc: def.isSourceDoc,
+              badgeBottom: def.badgeBottom
+            }
+          : item;
+      });
+      const existingIntelIds = new Set(enrichedIntel.map((i) => i.id));
+      const extraIntel = (base.intelItems || []).filter((i) => !existingIntelIds.has(i.id));
+      mergedIntelItems = [...enrichedIntel, ...extraIntel];
+    }
     return {
       ...base,
       ...parsed,
@@ -696,8 +859,9 @@ function loadState() {
       vaneVotes: { ...base.vaneVotes, ...(parsed.vaneVotes || {}) },
       pastVanes: Array.isArray(parsed.pastVanes) && parsed.pastVanes.length ? parsed.pastVanes : base.pastVanes,
       reminders: mergedReminders,
-      intelItems: Array.isArray(parsed.intelItems) && parsed.intelItems.length ? parsed.intelItems : base.intelItems,
+      intelItems: mergedIntelItems,
       folders: mergedFolders,
+      weeklyIssues: Array.isArray(parsed.weeklyIssues) && parsed.weeklyIssues.length ? parsed.weeklyIssues : base.weeklyIssues,
       folderItemMap: mergedFolderMap,
       searchHistory: Array.isArray(parsed.searchHistory) ? parsed.searchHistory : base.searchHistory,
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : base.notifications,
@@ -1075,6 +1239,100 @@ export function setHomeCategory(cat) {
 export function updateUserProfile(patch) {
   state.user = { ...state.user, ...patch };
   persist();
+}
+
+export function saveIndustryPrefs({ topics, industryWeights, prefFlags } = {}) {
+  const cleanTopics = Array.isArray(topics)
+    ? [...new Set(topics.map((t) => String(t || '').trim()).filter(Boolean))]
+    : state.user.topics;
+  if (!cleanTopics.length) {
+    return { ok: false, message: '请至少保留 1 个关注赛道' };
+  }
+  const baseWeights = state.user.industryWeights || createInitialState().user.industryWeights;
+  const nextWeights = { ...baseWeights };
+  if (industryWeights && typeof industryWeights === 'object') {
+    Object.keys(industryWeights).forEach((key) => {
+      const val = Number(industryWeights[key]);
+      if (Number.isFinite(val)) {
+        nextWeights[key] = Math.min(5, Math.max(1, Math.round(val)));
+      }
+    });
+  }
+  const baseFlags = state.user.prefFlags || createInitialState().user.prefFlags;
+  const nextFlags =
+    prefFlags && typeof prefFlags === 'object'
+      ? {
+          verifiedFirst:
+            typeof prefFlags.verifiedFirst === 'boolean' ? prefFlags.verifiedFirst : baseFlags.verifiedFirst,
+          muteUnfollowedAlerts:
+            typeof prefFlags.muteUnfollowedAlerts === 'boolean'
+              ? prefFlags.muteUnfollowedAlerts
+              : baseFlags.muteUnfollowedAlerts
+        }
+      : { ...baseFlags };
+
+  state.user.topics = cleanTopics;
+  state.user.industryWeights = nextWeights;
+  state.user.prefFlags = nextFlags;
+  persist();
+  return { ok: true, user: state.user };
+}
+
+export function claimSearchCampaignReward() {
+  if (state.user.campaignClaimed) {
+    return {
+      ok: false,
+      alreadyClaimed: true,
+      credits: state.user.credits,
+      message: '活动研报礼包已领取，可在研报额度中查看'
+    };
+  }
+  state.user.campaignClaimed = true;
+  state.user.credits += 3;
+  appendCreditLog('「看情报 一点就有」活动研报礼包', '+3 份', 'reward');
+  persist();
+  return {
+    ok: true,
+    newlyClaimed: true,
+    credits: state.user.credits,
+    message: '领取成功！+3 份研报额度已存入账户'
+  };
+}
+
+export function toggleRadarSectorSubscribe(sectorName) {
+  const clean = String(sectorName || '').trim();
+  if (!clean) return { subscribed: false, list: state.user.radarSubscribedSectors || [] };
+  const list = Array.isArray(state.user.radarSubscribedSectors) ? state.user.radarSubscribedSectors : [];
+  const exists = list.includes(clean);
+  state.user.radarSubscribedSectors = exists ? list.filter((s) => s !== clean) : [clean, ...list];
+  persist();
+  return { subscribed: !exists, list: state.user.radarSubscribedSectors };
+}
+
+export function toggleFollowTopic(folderId) {
+  const clean = String(folderId || '').trim();
+  if (!clean) return { followed: false, ids: state.user.followedTopicIds || [] };
+  const list = Array.isArray(state.user.followedTopicIds) ? state.user.followedTopicIds : [];
+  const exists = list.includes(clean);
+  state.user.followedTopicIds = exists ? list.filter((id) => id !== clean) : [clean, ...list];
+  persist();
+  return { followed: !exists, ids: state.user.followedTopicIds };
+}
+
+export function toggleWeeklySubscribe() {
+  state.user.weeklySubscribed = !Boolean(state.user.weeklySubscribed);
+  persist();
+  return state.user.weeklySubscribed;
+}
+
+export function toggleWeeklyCache(issueId) {
+  const clean = String(issueId || '').trim();
+  if (!clean) return { cached: false, ids: state.user.weeklyCachedIds || [] };
+  const list = Array.isArray(state.user.weeklyCachedIds) ? state.user.weeklyCachedIds : [];
+  const exists = list.includes(clean);
+  state.user.weeklyCachedIds = exists ? list.filter((id) => id !== clean) : [clean, ...list];
+  persist();
+  return { cached: !exists, ids: state.user.weeklyCachedIds };
 }
 
 export function signInDaily() {

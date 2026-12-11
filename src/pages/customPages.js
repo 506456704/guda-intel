@@ -5,6 +5,9 @@
  * 3-7. PROFILE_SUB_PAGE_TEMPLATES：realname-auth / survey-feedback / my-perks / my-notes / about-guda
  */
 import { PROFILE_SUB_PAGE_TEMPLATES } from './profileSubPages.js';
+import { EXTRA_PAGE_TEMPLATES } from './extraPages.js';
+import { ROUND2_PAGE_TEMPLATES } from './round2Pages.js';
+import { ROUND3_PAGE_TEMPLATES } from './round3Pages.js';
 
 const COMMON_BRAND_TOP_CSS = (scope) => `
 ${scope} {
@@ -569,5 +572,8 @@ export const CUSTOM_PAGE_TEMPLATES = {
       </div>
     `
   },
-  ...PROFILE_SUB_PAGE_TEMPLATES
+  ...PROFILE_SUB_PAGE_TEMPLATES,
+  ...EXTRA_PAGE_TEMPLATES,
+  ...ROUND2_PAGE_TEMPLATES,
+  ...ROUND3_PAGE_TEMPLATES
 };

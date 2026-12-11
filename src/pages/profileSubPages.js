@@ -1631,7 +1631,7 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
             </div>
             <span class="nav-title">关于咕哒情报</span>
           </div>
-          <span class="nav-pill">v1.0.0</span>
+          <span class="nav-pill">v1.1.0</span>
         </div>
       </div>
 
@@ -1640,7 +1640,7 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
           <img class="ab-icon" src="assets/app-icon.png" alt="咕哒情报图标" />
           <div class="ab-name">咕哒情报</div>
           <div class="ab-slogan">看见真信号 · 一手情报，即刻洞察</div>
-          <span class="ab-ver-pill">正式体验版 v1.0.0 (Build 202612)</span>
+          <span class="ab-ver-pill">正式体验版 v1.1.0 (Build 20261211)</span>
         </section>
 
         <section class="card">
@@ -1656,7 +1656,7 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
         <section class="card">
           <div class="sec-head"><span class="sec-title">应用与合规信息</span></div>
           <div>
-            <div class="ab-row" id="abCheckVer"><span>版本更新检查</span><span class="ab-row-right">v1.0.0 · 已是最新 ›</span></div>
+            <div class="ab-row" id="abCheckVer"><span>版本更新检查</span><span class="ab-row-right">v1.1.0 · 已是最新 ›</span></div>
             <div class="ab-row" id="abStorageRow"><span>数据存储方式</span><span class="ab-row-right">本机加密存储（离线可用）</span></div>
             <div class="ab-row" data-ab-legal="user"><span>《用户服务协议》</span><span class="ab-row-right">查看详情 ›</span></div>
             <div class="ab-row" data-ab-legal="privacy"><span>《隐私保护政策》</span><span class="ab-row-right">查看详情 ›</span></div>

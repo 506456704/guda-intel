@@ -29,6 +29,12 @@ import {
   setHomeTab,
   setHomeCategory,
   updateUserProfile,
+  saveIndustryPrefs,
+  claimSearchCampaignReward,
+  toggleRadarSectorSubscribe,
+  toggleFollowTopic,
+  toggleWeeklySubscribe,
+  toggleWeeklyCache,
   signInDaily,
   activateProDemo,
   cancelProDemo,
@@ -133,6 +139,10 @@ function bindHeroHeaderShell(root, ctx) {
   const st = getState();
   const nameEl = root.querySelector('.v4-brand-title');
   const uidEl = root.querySelector('.v5-uid-text');
+  const homeAvatarEl = root.querySelector('.v6-avatar-real img');
+  if (homeAvatarEl && st.user.avatar) {
+    homeAvatarEl.src = st.user.avatar;
+  }
   if (nameEl) nameEl.textContent = st.user.name;
   if (uidEl) {
     uidEl.innerHTML = st.user.isPro
@@ -152,15 +162,21 @@ function bindHeroHeaderShell(root, ctx) {
     openNotificationsSheet(ctx, syncBellDot);
   });
 
-  root.querySelector('.v9-btn-white')?.addEventListener('click', () => ctx.navigate('morning-brief'));
+  root.querySelector('.v9-btn-white')?.addEventListener('click', () => {
+    ctx.navigate('morning-brief', { focus: 'list' });
+  });
 
   const kkRoutes = [
-    ['morning-brief', {}],
-    ['folder-detail', { id: 'ai-chip' }],
-    ['vane-verify', {}],
-    ['search', {}]
+    ['morning-brief', { focus: 'player' }],
+    ['topic-hub', {}],
+    ['vane-history', { from: 'home' }],
+    ['industry-radar', {}]
   ];
   root.querySelectorAll('.kingkong-item').forEach((item, idx) => {
+    if (idx === 0) {
+      const lbl = item.querySelector('.kk-label');
+      if (lbl) lbl.textContent = '早八速递';
+    }
     const target = kkRoutes[idx];
     if (target) {
       item.addEventListener('click', () => ctx.navigate(target[0], target[1]));
@@ -447,7 +463,7 @@ function bindSearchDiscover(root, ctx) {
     });
   }
 
-  root.querySelector('.banner-slot')?.addEventListener('click', () => ctx.navigate('morning-brief'));
+  root.querySelector('.banner-slot')?.addEventListener('click', () => ctx.navigate('search-campaign'));
 
   const rankMap = ['intel-pboc-liquidity', 'intel-eu-ev', 'intel-foreign-flow', 'intel-nvda-next', 'intel-claude-next'];
   root.querySelectorAll('.board-card-orange .top-rank-item, .board-card-orange .plain-rank-item').forEach((row, idx) => {
@@ -457,7 +473,7 @@ function bindSearchDiscover(root, ctx) {
   });
 
   root.querySelector('.board-card-orange .board-more, .board-card-orange .board-card-top .more-link')?.addEventListener('click', () => {
-    ctx.navigate('search-results', { q: '今日热搜' });
+    ctx.navigate('trend-board', { tab: 'hot' });
   });
 
   const carousel = root.querySelector('.board-carousel');
@@ -550,7 +566,7 @@ function bindSearchDiscover(root, ctx) {
       </div>`;
 
     greenCard.querySelector('.board-card-top')?.addEventListener('click', () => {
-      ctx.navigate('search-results', { q: '行业热榜' });
+      ctx.navigate('trend-board', { tab: 'industry' });
     });
     greenCard.querySelectorAll('.top-rank-item[data-report-id]').forEach((item) => {
       item.addEventListener('click', () => {
@@ -1054,6 +1070,8 @@ function bindCollections(root, ctx, isEmptyMode = false) {
   };
   let activeFilter = '全部';
   let verifiedOnly = false;
+  let selectedFolderId = 'all';
+  let hasNotesOnly = false;
   const sortModes = [
     { key: 'time', label: '按收藏时间 ▾' },
     { key: 'sources', label: '按信源最多 ▴' },
@@ -1062,21 +1080,45 @@ function bindCollections(root, ctx, isEmptyMode = false) {
   let sortIdx = 0;
 
   const tabs = root.querySelectorAll('.col-tab');
+  const syncTabsUi = () => {
+    tabs.forEach((t) => {
+      const lbl = t.textContent.replace(/\s*\d+$/, '').trim();
+      t.classList.toggle('active', lbl === activeFilter);
+    });
+  };
   tabs.forEach((tab) => {
     const label = tab.textContent.replace(/\s*\d+$/, '').trim();
     if (counts[label] !== undefined) {
       tab.textContent = `${label} ${counts[label]}`;
     }
     tab.addEventListener('click', () => {
-      tabs.forEach((t) => t.classList.remove('active'));
-      tab.classList.add('active');
       activeFilter = label;
+      syncTabsUi();
       if (!isEmptyMode) renderFavCards();
     });
   });
 
+  const filterBtnEl = root.querySelector('.col-filter-btn');
+  const syncFilterBtnBadge = () => {
+    if (!filterBtnEl) return;
+    const activeCount =
+      (selectedFolderId !== 'all' ? 1 : 0) +
+      (hasNotesOnly ? 1 : 0) +
+      (verifiedOnly ? 1 : 0) +
+      (activeFilter !== '全部' ? 1 : 0) +
+      (sortIdx !== 0 ? 1 : 0);
+    filterBtnEl.classList.toggle('has-active-filter', activeCount > 0);
+    filterBtnEl.setAttribute('aria-label', activeCount > 0 ? `筛选（已启用 ${activeCount} 项）` : '筛选');
+  };
+
   root.querySelector('.search-capsule')?.addEventListener('click', () => ctx.navigate('search-input'));
-  root.querySelector('.col-filter-btn')?.addEventListener('click', () => ctx.navigate('search-filter'));
+  filterBtnEl?.addEventListener('click', () => {
+    if (isEmptyMode) {
+      ctx.toast('暂无收藏可筛选，先去浏览早八速递吧');
+      return;
+    }
+    openCollectionFilterSheet();
+  });
 
   const pills = root.querySelectorAll('.col-action-pill');
   pills[0]?.addEventListener('click', () => openCreateFolderSheet(ctx));
@@ -1231,20 +1273,212 @@ function bindCollections(root, ctx, isEmptyMode = false) {
   }
 
   const cardsList = root.querySelector('.cards-list');
-  const renderFavCards = () => {
-    if (!cardsList) return;
-    let items = [...getFavoriteItems(activeFilter)];
-    if (verifiedOnly) items = items.filter((i) => i.verified);
+  const getFilteredFavItems = (opts = {}) => {
+    const folderId = opts.folderId ?? selectedFolderId;
+    const typeFilter = opts.typeFilter ?? activeFilter;
+    const onlyVer = opts.verified ?? verifiedOnly;
+    const onlyNotes = opts.notesOnly ?? hasNotesOnly;
+    const sortIndex = opts.sortIndex ?? sortIdx;
 
-    const sortKey = sortModes[sortIdx].key;
+    let items = [...getFavoriteItems(typeFilter)];
+    if (folderId && folderId !== 'all') {
+      const folderSet = new Set(getFolderItems(folderId).map((x) => x.id));
+      items = items.filter((i) => folderSet.has(i.id));
+    }
+    if (onlyVer) items = items.filter((i) => i.verified);
+    if (onlyNotes) items = items.filter((i) => Array.isArray(i.notes) && i.notes.length > 0);
+
+    const sortKey = (sortModes[sortIndex] || sortModes[0]).key;
     if (sortKey === 'sources') {
       items.sort((a, b) => (b.sourceCount || 0) - (a.sourceCount || 0));
     } else if (sortKey === 'likes') {
       items.sort((a, b) => (b.likes || 0) - (a.likes || 0));
     }
+    return items;
+  };
+
+  const renderActiveFilterBar = () => {
+    if (!cardsList) return;
+    let bar = root.querySelector('#colActiveFilterBar');
+    const tags = [];
+    if (selectedFolderId !== 'all') {
+      const f = (getState().folders || []).find((x) => x.id === selectedFolderId);
+      if (f) tags.push(`专题：${f.name}`);
+    }
+    if (activeFilter !== '全部') tags.push(`形态：${activeFilter}`);
+    if (verifiedOnly) tags.push('只看已核验');
+    if (hasNotesOnly) tags.push('含我的批注');
+    if (sortIdx !== 0) tags.push(sortModes[sortIdx].label.replace(/\s*[▾▴]$/, ''));
+
+    if (!tags.length) {
+      bar?.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'colActiveFilterBar';
+      bar.className = 'col-active-bar';
+      cardsList.before(bar);
+    }
+    bar.innerHTML = `
+      <div class="col-active-chips">${tags.map((t) => `<span class="col-active-chip">${escapeHtml(t)}</span>`).join('')}</div>
+      <button type="button" class="col-active-clear" id="colClearAllFilters">清空</button>`;
+    bar.querySelector('#colClearAllFilters')?.addEventListener('click', () => {
+      selectedFolderId = 'all';
+      hasNotesOnly = false;
+      activeFilter = '全部';
+      verifiedOnly = false;
+      sortIdx = 0;
+      syncTabsUi();
+      syncVerifiedToggleUi();
+      syncSortChipUi();
+      renderFavCards();
+      ctx.toast('已重置收藏筛选');
+    });
+  };
+
+  function openCollectionFilterSheet() {
+    const folders = getState().folders || [];
+    const draft = {
+      folderId: selectedFolderId,
+      typeFilter: activeFilter,
+      verified: verifiedOnly,
+      notesOnly: hasNotesOnly,
+      sortIndex: sortIdx
+    };
+    const countMatches = () => getFilteredFavItems(draft).length;
+
+    ctx.openSheet({
+      title: '筛选我的收藏',
+      headerActionHtml: '<span style="font-size:11px;color:#6B7280;">按专题 · 形态 · 批注</span>',
+      bodyHtml: `
+        <div class="col-filter-sheet">
+          <div class="col-f-group">
+            <div class="col-f-label">所属专题夹</div>
+            <div class="col-f-chips" id="colSfFolders">
+              <button type="button" class="col-f-chip ${draft.folderId === 'all' ? 'active' : ''}" data-f-folder="all">全部专题</button>
+              ${folders
+                .map((f) => {
+                  const favInFolder = getFolderItems(f.id).filter((it) => it.favorite).length;
+                  return `<button type="button" class="col-f-chip ${draft.folderId === f.id ? 'active' : ''}" data-f-folder="${escapeHtml(f.id)}">${escapeHtml(f.name)} (${favInFolder})</button>`;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="col-f-group">
+            <div class="col-f-label">内容形态</div>
+            <div class="col-f-chips" id="colSfTypes">
+              ${['全部', '今日简报', '推荐图文', '一手信源']
+                .map((tp) => `<button type="button" class="col-f-chip ${draft.typeFilter === tp ? 'active' : ''}" data-f-type="${tp}">${tp}</button>`)
+                .join('')}
+            </div>
+          </div>
+
+          <div class="col-f-group">
+            <div class="col-f-label">精准标识（可多选）</div>
+            <div class="col-f-chips">
+              <button type="button" class="col-f-chip ${draft.verified ? 'active' : ''}" id="colSfVerified">✓ 只看已核验</button>
+              <button type="button" class="col-f-chip ${draft.notesOnly ? 'active' : ''}" id="colSfNotes">✎ 仅看含我的批注</button>
+            </div>
+          </div>
+
+          <div class="col-f-group">
+            <div class="col-f-label">排序方式</div>
+            <div class="col-f-chips" id="colSfSorts">
+              ${sortModes
+                .map((m, idx) => `<button type="button" class="col-f-chip ${draft.sortIndex === idx ? 'active' : ''}" data-f-sort="${idx}">${escapeHtml(m.label.replace(/\s*[▾▴]$/, ''))}</button>`)
+                .join('')}
+            </div>
+          </div>
+
+          <div class="col-f-actions">
+            <button type="button" class="guda-secondary-btn" id="colSfResetBtn">重置</button>
+            <button type="button" class="guda-primary-btn" id="colSfApplyBtn">应用筛选（${countMatches()} 条）</button>
+          </div>
+        </div>`,
+      onBind: (sheet) => {
+        const applyBtn = sheet.querySelector('#colSfApplyBtn');
+        const syncApplyText = () => {
+          if (applyBtn) applyBtn.textContent = `应用筛选（${countMatches()} 条）`;
+        };
+
+        sheet.querySelectorAll('[data-f-folder]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draft.folderId = btn.getAttribute('data-f-folder') || 'all';
+            sheet.querySelectorAll('[data-f-folder]').forEach((b) => b.classList.toggle('active', b === btn));
+            syncApplyText();
+          });
+        });
+
+        sheet.querySelectorAll('[data-f-type]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draft.typeFilter = btn.getAttribute('data-f-type') || '全部';
+            sheet.querySelectorAll('[data-f-type]').forEach((b) => b.classList.toggle('active', b === btn));
+            syncApplyText();
+          });
+        });
+
+        const verBtn = sheet.querySelector('#colSfVerified');
+        verBtn?.addEventListener('click', () => {
+          draft.verified = !draft.verified;
+          verBtn.classList.toggle('active', draft.verified);
+          syncApplyText();
+        });
+
+        const noteBtn = sheet.querySelector('#colSfNotes');
+        noteBtn?.addEventListener('click', () => {
+          draft.notesOnly = !draft.notesOnly;
+          noteBtn.classList.toggle('active', draft.notesOnly);
+          syncApplyText();
+        });
+
+        sheet.querySelectorAll('[data-f-sort]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draft.sortIndex = Number(btn.getAttribute('data-f-sort') || 0);
+            sheet.querySelectorAll('[data-f-sort]').forEach((b) => b.classList.toggle('active', b === btn));
+            syncApplyText();
+          });
+        });
+
+        sheet.querySelector('#colSfResetBtn')?.addEventListener('click', () => {
+          draft.folderId = 'all';
+          draft.typeFilter = '全部';
+          draft.verified = false;
+          draft.notesOnly = false;
+          draft.sortIndex = 0;
+          sheet.querySelectorAll('[data-f-folder]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-f-folder') === 'all'));
+          sheet.querySelectorAll('[data-f-type]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-f-type') === '全部'));
+          verBtn?.classList.remove('active');
+          noteBtn?.classList.remove('active');
+          sheet.querySelectorAll('[data-f-sort]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-f-sort') === '0'));
+          syncApplyText();
+        });
+
+        applyBtn?.addEventListener('click', () => {
+          selectedFolderId = draft.folderId;
+          activeFilter = draft.typeFilter;
+          verifiedOnly = draft.verified;
+          hasNotesOnly = draft.notesOnly;
+          sortIdx = draft.sortIndex;
+          syncTabsUi();
+          syncVerifiedToggleUi();
+          syncSortChipUi();
+          ctx.closeSheet();
+          renderFavCards();
+        });
+      }
+    });
+  }
+
+  const renderFavCards = () => {
+    if (!cardsList) return;
+    syncFilterBtnBadge();
+    renderActiveFilterBar();
+    const items = getFilteredFavItems();
 
     if (!items.length) {
-      cardsList.innerHTML = `<div style="padding:24px 12px;text-align:center;color:#7C8782;font-size:12.5px;">该筛选条件下暂无收藏内容</div>`;
+      cardsList.innerHTML = `<div style="padding:24px 12px;text-align:center;color:#7C8782;font-size:12.5px;">当前筛选条件下暂无收藏内容</div>`;
       return;
     }
 
@@ -1293,6 +1527,10 @@ function bindProfile(root, ctx) {
   const nameEl = root.querySelector('.user-name');
   const lvlEl = root.querySelector('.level-badge');
   const uidEl = root.querySelector('.mini-pill');
+  const avatarEl = root.querySelector('.avatar-img');
+  if (avatarEl && st.user.avatar) {
+    avatarEl.src = st.user.avatar;
+  }
   if (nameEl) nameEl.textContent = st.user.name;
   if (lvlEl) {
     lvlEl.textContent = st.user.isPro ? 'PRO' : st.user.level;
@@ -1303,9 +1541,9 @@ function bindProfile(root, ctx) {
   }
   if (uidEl) uidEl.textContent = `UID: ${st.user.uid}`;
 
-  // 头部用户资料卡点击编辑
+  // 头部用户资料卡点击跳转编辑资料独立页
   root.querySelector('.user-left')?.addEventListener('click', () => {
-    openProfileEditSheet(ctx, () => ctx.rerender());
+    ctx.navigate('edit-profile');
   });
 
   // 签到按钮
@@ -1333,12 +1571,14 @@ function bindProfile(root, ctx) {
   }
   root.querySelector('.vip-card')?.addEventListener('click', () => ctx.navigate('vip-pro'));
 
-  root.querySelector('.notice-bar')?.addEventListener('click', () => ctx.navigate('morning-brief'));
+  root.querySelector('.notice-bar')?.addEventListener('click', () => {
+    ctx.navigate('morning-brief', { focus: 'player' });
+  });
 
   // 金刚位 5 项 + 右侧补全 3 项共 8 项可横向滑动，并与底部绿色进度条联动
   const kkItems = root.querySelectorAll('.kk-item');
   kkItems[0]?.addEventListener('click', () => openHistorySheet(ctx));
-  kkItems[1]?.addEventListener('click', () => ctx.navigate('vane-verify'));
+  kkItems[1]?.addEventListener('click', () => ctx.navigate('vane-history', { from: 'profile' }));
   kkItems[2]?.addEventListener('click', () => ctx.navigate('source-manage'));
   kkItems[3]?.addEventListener('click', () => ctx.navigate('reminder-settings'));
   kkItems[4]?.addEventListener('click', () => openSettingsSheet(ctx));
@@ -1347,15 +1587,15 @@ function bindProfile(root, ctx) {
   if (kkScroll && !kkScroll.dataset.extended) {
     kkScroll.dataset.extended = '1';
     const extraItems = [
-      { label: '研报笔记', route: 'my-notes', icon: 'assets/media/kk_notes.png' },
-      { label: '我的权益', route: 'my-perks', icon: 'assets/media/kk_perks.png' },
-      { label: '早八速递', route: 'morning-brief', icon: 'assets/media/kk_morning.png' }
+      { label: '研报笔记', route: 'my-notes', params: {}, icon: 'assets/media/kk_notes.png' },
+      { label: '我的权益', route: 'my-perks', params: {}, icon: 'assets/media/kk_perks.png' },
+      { label: '早八速递', route: 'morning-brief', params: { focus: 'player' }, icon: 'assets/media/kk_morning.png' }
     ];
     extraItems.forEach((ext) => {
       const item = document.createElement('div');
       item.className = 'kk-item';
       item.innerHTML = `<img class="kk-icon-img" src="${ext.icon}" alt="${ext.label}" /><span class="kk-label">${ext.label}</span>`;
-      item.addEventListener('click', () => ctx.navigate(ext.route));
+      item.addEventListener('click', () => ctx.navigate(ext.route, ext.params));
       kkScroll.appendChild(item);
     });
   }
@@ -1391,13 +1631,14 @@ function bindProfile(root, ctx) {
   const subs = root.querySelectorAll('.welfare-card .wf-sub');
   if (subs[0]) subs[0].textContent = `连续${st.user.streakDays}天`;
   if (subs[1]) subs[1].textContent = st.user.isPro ? '无限畅读' : `本月余${st.user.credits}份`;
+  if (subs[3]) subs[3].textContent = st.user.weeklySubscribed === false ? '已暂停推送' : '每周五发';
   root.querySelector('.sec-more')?.addEventListener('click', () => ctx.navigate('my-perks'));
 
   const welfareCards = root.querySelectorAll('.welfare-card');
-  welfareCards[0]?.addEventListener('click', () => ctx.navigate('morning-brief'));
-  welfareCards[1]?.addEventListener('click', () => ctx.navigate('vip-pro'));
+  welfareCards[0]?.addEventListener('click', () => ctx.navigate('morning-brief', { focus: 'list' }));
+  welfareCards[1]?.addEventListener('click', () => ctx.navigate('report-quota'));
   welfareCards[2]?.addEventListener('click', () => ctx.navigate('vane-verify'));
-  welfareCards[3]?.addEventListener('click', () => ctx.navigate('folder-detail', { id: 'ai-chip' }));
+  welfareCards[3]?.addEventListener('click', () => ctx.navigate('weekly-report'));
 
   // 实名认证 & 更多功能 5 格
   const verifyBtn = root.querySelector('.more-b-btn');
@@ -1411,7 +1652,7 @@ function bindProfile(root, ctx) {
   const moreItems = root.querySelectorAll('.more-item');
   moreItems[0]?.addEventListener('click', () => ctx.navigate('my-notes'));
   moreItems[1]?.addEventListener('click', () => ctx.navigate('my-perks'));
-  moreItems[2]?.addEventListener('click', () => ctx.navigate('onboarding-02'));
+  moreItems[2]?.addEventListener('click', () => ctx.navigate('industry-prefs'));
   moreItems[3]?.addEventListener('click', () => openCouponSheet(ctx, () => ctx.rerender()));
   moreItems[4]?.addEventListener('click', () => openSettingsSheet(ctx));
 
@@ -1626,8 +1867,16 @@ function bindMorningBrief(root, ctx) {
   const playSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
   const pauseSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 
-  const totalSec = 364; // 06:04
-  let elapsedSec = 138; // 02:18
+  const BRIEF_DURATION_SEC = {
+    'intel-pboc-liquidity': 65,
+    'intel-nvda-next': 68,
+    'intel-eu-ev': 64,
+    'intel-cowos-hbm': 72,
+    'intel-claude-next': 62,
+    'intel-gemini-bf': 58,
+    'intel-foreign-flow': 66
+  };
+  let elapsedSec = 0;
   let playing = false;
   let speedIdx = 1;
   const speeds = [
@@ -1650,11 +1899,31 @@ function bindMorningBrief(root, ctx) {
   };
   let currentDay = '今日';
 
+  const getCurrentBriefItems = () => {
+    const plan = dayPlans[currentDay] || dayPlans['今日'];
+    return plan.ids.map((id) => getReportById(id));
+  };
+
+  const getItemDurationSec = (item, idx = 0) => {
+    if (item && Number.isFinite(BRIEF_DURATION_SEC[item.id])) {
+      return BRIEF_DURATION_SEC[item.id];
+    }
+    return 62 + (idx % 3);
+  };
+
+  const getCurrentTotalSec = () => {
+    const items = getCurrentBriefItems();
+    const cur = items[activeBriefIdx] || items[0];
+    return getItemDurationSec(cur, activeBriefIdx);
+  };
+
   const syncProgressUi = () => {
-    const pct = Math.min(100, Math.max(0, (elapsedSec / totalSec) * 100));
+    const curTotalSec = Math.max(1, getCurrentTotalSec());
+    elapsedSec = Math.min(curTotalSec, Math.max(0, elapsedSec));
+    const pct = Math.min(100, Math.max(0, (elapsedSec / curTotalSec) * 100));
     if (progressFill) progressFill.style.width = `${pct.toFixed(1)}%`;
     if (timeSpans[0]) timeSpans[0].textContent = formatClock(elapsedSec);
-    if (timeSpans[1]) timeSpans[1].textContent = formatClock(totalSec);
+    if (timeSpans[1]) timeSpans[1].textContent = formatClock(curTotalSec);
   };
 
   const syncPlayUi = () => {
@@ -1680,12 +1949,21 @@ function bindMorningBrief(root, ctx) {
       }
       if (!playing) return;
       elapsedSec += speeds[speedIdx].rate;
-      if (elapsedSec >= totalSec) {
-        elapsedSec = 0;
-        playing = false;
-        stopTimer();
-        syncPlayUi();
-        ctx.toast('本期早八语音已播报完毕');
+      const curTotalSec = getCurrentTotalSec();
+      if (elapsedSec >= curTotalSec) {
+        const items = getCurrentBriefItems();
+        if (activeBriefIdx < items.length - 1) {
+          activeBriefIdx += 1;
+          elapsedSec = 0;
+          renderBriefList();
+        } else {
+          elapsedSec = 0;
+          playing = false;
+          stopTimer();
+          syncPlayUi();
+          renderBriefList();
+          ctx.toast('本期早八语音已播报完毕');
+        }
       }
       syncProgressUi();
     }, 1000);
@@ -1696,11 +1974,6 @@ function bindMorningBrief(root, ctx) {
     if (cat.includes('新能源')) return 'bt-green';
     if (cat.includes('大模型')) return 'bt-purple';
     return 'bt-blue';
-  };
-
-  const getCurrentBriefItems = () => {
-    const plan = dayPlans[currentDay] || dayPlans['今日'];
-    return plan.ids.map((id) => getReportById(id));
   };
 
   const renderBriefList = () => {
@@ -1755,7 +2028,7 @@ function bindMorningBrief(root, ctx) {
             <div class="brief-title">${escapeHtml(item.shortTitle || item.title)}</div>
             <div class="brief-desc">一句话要点：${escapeHtml(item.summary)}</div>
             <div class="brief-foot">
-              <span>时长 01:0${(idx % 3) + 2} · ${item.sourceCount || 3} 个信源</span>
+              <span>时长 ${formatClock(getItemDurationSec(item, idx))} · ${item.sourceCount || 3} 个信源</span>
               <span class="foot-link">查看全文 &gt;</span>
             </div>
           </div>`;
@@ -1790,11 +2063,35 @@ function bindMorningBrief(root, ctx) {
         ctx.navigate('report-detail', { id: reportId });
       });
     });
+    syncProgressUi();
   };
 
-  syncProgressUi();
-  syncPlayUi();
   renderBriefList();
+  syncPlayUi();
+  syncProgressUi();
+
+  const focusMode = ctx.route?.params?.focus || '';
+  if (focusMode === 'list' || focusMode === 'player') {
+    requestAnimationFrame(() => {
+      if (focusMode === 'list') {
+        const listAnchor = root.querySelector('.sec-title') || briefList;
+        const firstCard = root.querySelector('.brief-list .brief-card') || briefList;
+        listAnchor?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (firstCard) {
+          firstCard.classList.add('guda-focus-pulse');
+          window.setTimeout(() => firstCard.classList.remove('guda-focus-pulse'), 1600);
+        }
+      } else {
+        const scroller = root.closest('.screen-root');
+        if (scroller) scroller.scrollTop = 0;
+        const playerCard = root.querySelector('.player-card');
+        if (playerCard) {
+          playerCard.classList.add('guda-focus-pulse');
+          window.setTimeout(() => playerCard.classList.remove('guda-focus-pulse'), 1600);
+        }
+      }
+    });
+  }
 
   playCircle?.addEventListener('click', () => {
     playing = !playing;
@@ -1832,7 +2129,7 @@ function bindMorningBrief(root, ctx) {
     const rect = progressTrack.getBoundingClientRect();
     if (!rect.width) return;
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    elapsedSec = Math.round(ratio * totalSec);
+    elapsedSec = Math.round(ratio * getCurrentTotalSec());
     syncProgressUi();
   });
 
@@ -2071,8 +2368,10 @@ function bindFolderDetail(root, ctx) {
   const titleEl = root.querySelector('.folder-title');
   const descEl = root.querySelector('.folder-desc');
   const metaEl = root.querySelector('.folder-meta');
+  const coverEl = root.querySelector('.folder-cover');
   if (titleEl && folder) titleEl.textContent = folder.name;
   if (descEl && folder) descEl.textContent = folder.desc;
+  if (coverEl && folder?.cover) coverEl.setAttribute('src', folder.cover);
 
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
 
@@ -2117,7 +2416,9 @@ function bindFolderDetail(root, ctx) {
 
   const renderItems = () => {
     const allItems = getFolderItems(folder.id);
-    const reports = allItems.filter((i) => !i.isBrief || i.isSourceDoc);
+    const isReportItem = (i) =>
+      typeof i.isReport === 'boolean' ? i.isReport : Boolean(i.isSourceDoc && !i.isBrief);
+    const reports = allItems.filter(isReportItem);
     const sourceDocs = allItems.filter((i) => i.isSourceDoc);
 
     if (metaEl) metaEl.textContent = `${allItems.length} 条内容 · ${folder.updated || '今日更新'} · 公开`;
@@ -2125,26 +2426,57 @@ function bindFolderDetail(root, ctx) {
     if (chips[1]) chips[1].textContent = `研报 ${reports.length}`;
     if (chips[2]) chips[2].textContent = `一手信源 ${sourceDocs.length}`;
 
+    const chipKeys = ['all', 'report', 'source'];
+    chips.forEach((chip, idx) => {
+      const key = chip.getAttribute('data-chip') || chipKeys[idx] || 'all';
+      const isSelected = key === activeChip;
+      chip.classList.toggle('active', isSelected);
+      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    });
+
     let list = allItems;
     if (activeChip === 'report') list = reports;
     else if (activeChip === 'source') list = sourceDocs;
 
     if (!contentEl) return;
+    contentEl.dataset.activeChip = activeChip;
+    contentEl.dataset.visibleCount = String(list.length);
+
     if (!list.length) {
-      contentEl.innerHTML = `<div style="padding:28px 12px;text-align:center;color:#6B7280;font-size:12.5px;background:#fff;border-radius:14px;">该专题下暂无内容，点击右下角「+ 添加新情报」收录</div>`;
+      if (allItems.length > 0 && activeChip !== 'all') {
+        const label = activeChip === 'report' ? '研报' : '一手信源';
+        contentEl.innerHTML = `<div style="padding:28px 14px;text-align:center;color:#6B7280;font-size:12.5px;background:#fff;border-radius:14px;"><div>当前「${label}」筛选下暂无内容</div><button type="button" class="guda-chip-reset-btn">查看全部 (${allItems.length})</button></div>`;
+        contentEl.querySelector('.guda-chip-reset-btn')?.addEventListener('click', () => {
+          activeChip = 'all';
+          renderItems();
+        });
+      } else {
+        contentEl.innerHTML = `<div style="padding:28px 12px;text-align:center;color:#6B7280;font-size:12.5px;background:#fff;border-radius:14px;">该专题下暂无内容，点击右下角「+ 添加新情报」收录</div>`;
+      }
       syncSolidBtn();
       return;
     }
 
     contentEl.innerHTML = list
       .map((item) => {
-        const tagCls = item.isSourceDoc ? 't-green' : item.isBrief ? 't-amber' : 't-blue';
+        const cardTagLabel =
+          activeChip === 'report' ? '研报' : activeChip === 'source' ? '一手源' : item.badgeBottom;
+        const tagCls =
+          activeChip === 'report'
+            ? 't-blue'
+            : activeChip === 'source'
+              ? 't-green'
+              : item.isSourceDoc
+                ? 't-green'
+                : isReportItem(item)
+                  ? 't-blue'
+                  : 't-amber';
         const isSel = selectedIds.has(item.id);
         return `
           <div class="item-card${batchMode ? ' is-batch-mode' : ''}${isSel ? ' is-selected' : ''}" data-report-id="${escapeHtml(item.id)}">
             ${batchMode ? `<span class="item-check-dot">${isSel ? '✓' : ''}</span>` : ''}
             <div class="item-left">
-              <span class="item-tag ${tagCls}">${escapeHtml(item.badgeBottom)}</span>
+              <span class="item-tag ${tagCls}">${escapeHtml(cardTagLabel)}</span>
               <div class="item-title">${escapeHtml(item.shortTitle || item.title)}</div>
               <div class="item-meta">
                 <img class="mini-av" src="${escapeHtml(item.sourceAvatar)}" alt="" />
@@ -2173,11 +2505,16 @@ function bindFolderDetail(root, ctx) {
 
   chips.forEach((chip, idx) => {
     const keys = ['all', 'report', 'source'];
-    chip.addEventListener('click', () => {
-      chips.forEach((c) => c.classList.remove('active'));
-      chip.classList.add('active');
-      activeChip = keys[idx] || 'all';
+    const applyChip = () => {
+      activeChip = chip.getAttribute('data-chip') || keys[idx] || 'all';
       renderItems();
+    };
+    chip.addEventListener('click', applyChip);
+    chip.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        applyChip();
+      }
     });
   });
 
@@ -2272,6 +2609,8 @@ function bindFolderDetail(root, ctx) {
 function bindVipPro(root, ctx) {
   const st = getState();
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+  const hcAvatar = root.querySelector('.hc-avatar');
+  if (hcAvatar && st.user.avatar) hcAvatar.src = st.user.avatar;
 
   const userBar = root.querySelector('.hc-sub');
   if (userBar) {
@@ -2470,6 +2809,14 @@ function bindVaneVerify(root, ctx) {
 
 function bindVaneHistory(root, ctx) {
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
+
+  const from = ctx.route?.params?.from || '';
+  const navTitle = root.querySelector('.nav-title');
+  if (navTitle) {
+    if (from === 'home') navTitle.textContent = '核验台账';
+    else if (from === 'profile') navTitle.textContent = '我的核验记录';
+    else navTitle.textContent = '往期风向标';
+  }
 
   const list = getPastVanes();
   const totalPill = root.querySelector('.vh-total-pill');
@@ -3397,43 +3744,6 @@ function bindLogin(root, ctx, mode) {
 /* ------------------------------------------------------------------ */
 /* 公共弹窗抽屉集合                                                    */
 /* ------------------------------------------------------------------ */
-
-function openProfileEditSheet(ctx, onUpdated) {
-  const st = getState();
-  const roles = ['行业研究员', '投资经理', '战略/产业分析', '技术研发专家'];
-  ctx.openSheet({
-    title: '编辑个人资料',
-    bodyHtml: `
-      <div style="font-size:12px;font-weight:700;color:#4B5563;">昵称</div>
-      <input class="guda-input" id="editUserName" value="${escapeHtml(st.user.name)}" maxlength="16" />
-      <div style="font-size:12px;font-weight:700;color:#4B5563;">研究身份</div>
-      <div class="guda-chip-grid" id="editRoleGrid">
-        ${roles.map((r) => `<button type="button" class="guda-chip-opt ${r === st.user.role ? 'active' : ''}" data-role="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join('')}
-      </div>
-      <button type="button" class="guda-primary-btn" id="saveProfileBtn">保存资料</button>`,
-    onBind: (sheet) => {
-      let pickedRole = st.user.role;
-      sheet.querySelectorAll('[data-role]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          sheet.querySelectorAll('[data-role]').forEach((b) => b.classList.remove('active'));
-          btn.classList.add('active');
-          pickedRole = btn.getAttribute('data-role');
-        });
-      });
-      sheet.querySelector('#saveProfileBtn')?.addEventListener('click', () => {
-        const nextName = sheet.querySelector('#editUserName')?.value?.trim();
-        if (!nextName) {
-          ctx.toast('请输入昵称');
-          return;
-        }
-        updateUserProfile({ name: nextName, role: pickedRole });
-        ctx.closeSheet();
-        ctx.toast('个人资料已更新');
-        onUpdated?.();
-      });
-    }
-  });
-}
 
 function openScanMockSheet(ctx, { onRecognized } = {}) {
   ctx.openSheet({
@@ -4364,7 +4674,7 @@ function bindAboutGuda(root, ctx) {
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
 
   root.querySelector('#abCheckVer')?.addEventListener('click', () => {
-    ctx.toast('当前已是最新版本 v1.0.0（Build 202612）');
+    ctx.toast('当前已是最新版本 v1.1.0（Build 20261211）');
   });
   root.querySelector('#abStorageRow')?.addEventListener('click', () => {
     ctx.toast('全部资料、收藏与笔记安全保存在当前设备 LocalStorage');
@@ -4379,6 +4689,1915 @@ function bindAboutGuda(root, ctx) {
     ctx.toast('已恢复默认演示数据');
     ctx.navigate('home', {}, { replace: true });
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* 行业雷达独立页（industry-radar）                                     */
+/* ------------------------------------------------------------------ */
+
+const RADAR_SECTORS = [
+  {
+    name: 'AI 算力',
+    sub: '液冷 · 光模块 · 代工扩产',
+    heat: '92.4',
+    delta: '+8.6%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 94 },
+      { label: '订单能见度', value: 91 },
+      { label: '资金热度', value: 96 },
+      { label: '产能紧度', value: 89 },
+      { label: '政策催化', value: 78 },
+      { label: '海外联动', value: 95 }
+    ],
+    signals: [
+      {
+        tag: '液冷渗透',
+        time: '12 分钟前',
+        title: 'GB300 单机柜功耗突破 135kW，全冷板+CDU 架构锁定',
+        desc: '头部 ODM 厂证实明年 Q2 液冷模组排单已满至年底，快接头与泵阀国产份额抬升。',
+        strength: 94,
+        isDown: false,
+        reportId: 'intel-nvda-next'
+      },
+      {
+        tag: '封装排期',
+        time: '38 分钟前',
+        title: 'CoWoS-L 先进封装 2026 年产能上修 18% 至月产 8.5 万片',
+        desc: '台系代工新增机台交期提前两个月，HBM4 接口测试同步在云端客户验证中。',
+        strength: 89,
+        isDown: false,
+        reportId: 'intel-cowos-hbm'
+      },
+      {
+        tag: '功耗约束',
+        time: '1 小时前',
+        title: '北美数据中心电网接入排队延长，高压直流 HVDC 招标提速',
+        desc: '部分二线机房推迟交付，资金转向具备自备变电站与高能效电源方案供应商。',
+        strength: 76,
+        isDown: true,
+        reportId: 'intel-nvda-next'
+      }
+    ],
+    ranks: [
+      { name: 'GB300液冷', heat: 96, delta: '+11.2%', down: false },
+      { name: '1.6T光模块', heat: 93, delta: '+9.4%', down: false },
+      { name: 'CoWoS封装', heat: 91, delta: '+7.8%', down: false },
+      { name: 'HVDC电源', heat: 86, delta: '+5.1%', down: false },
+      { name: '铜缆背板', heat: 81, delta: '-1.6%', down: true }
+    ]
+  },
+  {
+    name: '半导体',
+    sub: '先进封装 · HBM · 设备国产化',
+    heat: '88.7',
+    delta: '+6.2%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 90 },
+      { label: '订单能见度', value: 87 },
+      { label: '资金热度', value: 89 },
+      { label: '产能紧度', value: 93 },
+      { label: '政策催化', value: 91 },
+      { label: '海外联动', value: 84 }
+    ],
+    signals: [
+      {
+        tag: '产能爬坡',
+        time: '24 分钟前',
+        title: 'HBM3E 12 层良率跨过 75% 门槛，晶圆级键合设备需求放量',
+        desc: '韩系存储厂上调全年资本开支指引，混合键合与临时键合机台迎密集交付窗。',
+        strength: 91,
+        isDown: false,
+        reportId: 'intel-cowos-hbm'
+      },
+      {
+        tag: '本土替换',
+        time: '1 小时前',
+        title: '头部晶圆厂新一轮量测与涂胶显影招标落地，国产占比达 42%',
+        desc: '关键工艺验证周期缩短，零部件与高纯石英耗材随稼动率回升率先兑现业绩。',
+        strength: 85,
+        isDown: false,
+        reportId: 'intel-cowos-hbm'
+      },
+      {
+        tag: '成熟制程',
+        time: '2 小时前',
+        title: '消费级 MCU 与功率器件价格仍处磨底区间，补库节奏分化',
+        desc: '工业自动化复苏慢于预期，渠道库存去化延后至明年一季度。',
+        strength: 68,
+        isDown: true,
+        reportId: 'intel-foreign-flow'
+      }
+    ],
+    ranks: [
+      { name: 'HBM存储', heat: 94, delta: '+9.8%', down: false },
+      { name: '混合键合', heat: 89, delta: '+7.5%', down: false },
+      { name: '刻蚀设备', heat: 86, delta: '+4.9%', down: false },
+      { name: '先进封装', heat: 84, delta: '+4.2%', down: false },
+      { name: '模拟芯片', heat: 72, delta: '-2.3%', down: true }
+    ]
+  },
+  {
+    name: '新能源',
+    sub: '欧洲本地化 · 储能出海 · 固态电池',
+    heat: '83.5',
+    delta: '+4.1%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 85 },
+      { label: '订单能见度', value: 82 },
+      { label: '资金热度', value: 79 },
+      { label: '产能紧度', value: 76 },
+      { label: '政策催化', value: 88 },
+      { label: '海外联动', value: 92 }
+    ],
+    signals: [
+      {
+        tag: '政策落地',
+        time: '31 分钟前',
+        title: '欧洲 CKD 散件本地总装细则明确，东欧电池模组产线迎加速验收',
+        desc: '匈牙利与波兰园区本地增值率认证通过，多家主机厂调整 Q1 欧盟供货路径。',
+        strength: 88,
+        isDown: false,
+        reportId: 'intel-eu-ev'
+      },
+      {
+        tag: '大储放量',
+        time: '1 小时前',
+        title: '中东与拉美吉瓦级构网型储能招标落地，直流侧系统报价企稳',
+        desc: '海外电网消纳压力驱动配储刚需，具备当地售后运维团队的集成商份额扩大。',
+        strength: 83,
+        isDown: false,
+        reportId: 'intel-eu-ev'
+      },
+      {
+        tag: '价格波动',
+        time: '3 小时前',
+        title: '碳酸锂现货反弹受阻，二三线正极材料厂稼动率维持 60% 左右',
+        desc: '行业出清仍需时间，高镍与磷酸锰铁锂差异化配方毛利表现明显占优。',
+        strength: 64,
+        isDown: true,
+        reportId: 'intel-foreign-flow'
+      }
+    ],
+    ranks: [
+      { name: '构网储能', heat: 90, delta: '+8.1%', down: false },
+      { name: '东欧本地化', heat: 87, delta: '+6.7%', down: false },
+      { name: '固态电解质', heat: 83, delta: '+5.4%', down: false },
+      { name: '高压快充', heat: 78, delta: '+2.3%', down: false },
+      { name: '组件辅材', heat: 69, delta: '-1.9%', down: true }
+    ]
+  },
+  {
+    name: '全球宏观',
+    sub: '央行流动性 · 汇率 · 跨境资金',
+    heat: '86.2',
+    delta: '+3.4%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 92 },
+      { label: '订单能见度', value: 74 },
+      { label: '资金热度', value: 88 },
+      { label: '产能紧度', value: 70 },
+      { label: '政策催化', value: 95 },
+      { label: '海外联动', value: 94 }
+    ],
+    signals: [
+      {
+        tag: '货币工具',
+        time: '18 分钟前',
+        title: '央行买断式逆回购连续加量，银行间跨年隔夜资金中枢下移 12bp',
+        desc: '国债买卖与结构性再贷款形成合力，中长端利率债配置买盘稳步回流。',
+        strength: 92,
+        isDown: false,
+        reportId: 'intel-pboc-liquidity'
+      },
+      {
+        tag: '外资动向',
+        time: '52 分钟前',
+        title: '主权与长线配置型基金连续三周净流入亚太高股息及科技硬件龙头',
+        desc: '美元指数高位震荡放缓，离岸人民币隐含波动率回落改善风险偏好。',
+        strength: 84,
+        isDown: false,
+        reportId: 'intel-foreign-flow'
+      },
+      {
+        tag: '美债承压',
+        time: '2 小时前',
+        title: '美国核心服务通胀黏性高于预期，10 年期美债收益率重返 4.35%',
+        desc: '降息节奏分歧加大，全球大宗商品及新兴市场汇市短期波动率抬升。',
+        strength: 75,
+        isDown: true,
+        reportId: 'intel-foreign-flow'
+      }
+    ],
+    ranks: [
+      { name: '央行流动性', heat: 93, delta: '+7.4%', down: false },
+      { name: '亚太外资流', heat: 88, delta: '+5.2%', down: false },
+      { name: '黄金储备', heat: 85, delta: '+4.6%', down: false },
+      { name: '离岸汇率', heat: 80, delta: '+1.8%', down: false },
+      { name: '长端美债', heat: 76, delta: '-2.1%', down: true }
+    ]
+  },
+  {
+    name: '大模型',
+    sub: '推理降本 · Agent 工作流 · 端侧',
+    heat: '90.1',
+    delta: '+7.3%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 93 },
+      { label: '订单能见度', value: 84 },
+      { label: '资金热度', value: 92 },
+      { label: '产能紧度', value: 82 },
+      { label: '政策催化', value: 80 },
+      { label: '海外联动', value: 96 }
+    ],
+    signals: [
+      {
+        tag: '推理降本',
+        time: '20 分钟前',
+        title: '新一代推理模型每百万 Token 成本再降 55%，企业级 Agent API 调用翻倍',
+        desc: '长上下文缓存与投机解码广泛落地，金融、编程与客服自动化率先突破 ROI 临界点。',
+        strength: 93,
+        isDown: false,
+        reportId: 'intel-claude-next'
+      },
+      {
+        tag: '多模态生态',
+        time: '45 分钟前',
+        title: '原生音视频实时交互接口上线，端侧 3B 量化模型适配主流旗舰芯片',
+        desc: '手机厂商加速将系统级意图框架向第三方应用开放，端云协同推理比重提高。',
+        strength: 87,
+        isDown: false,
+        reportId: 'intel-gemini-bf'
+      },
+      {
+        tag: '付费转化',
+        time: '2 小时前',
+        title: '通用对话 C 端订阅留存增速趋缓，B 端工作流定制成为收入核心增量',
+        desc: '模型厂商竞争重心由单纯刷榜转向工具调用稳定性与私有知识库检索精度。',
+        strength: 73,
+        isDown: true,
+        reportId: 'intel-claude-next'
+      }
+    ],
+    ranks: [
+      { name: '推理API', heat: 95, delta: '+10.5%', down: false },
+      { name: '编程Agent', heat: 92, delta: '+8.9%', down: false },
+      { name: '端侧模型', heat: 88, delta: '+6.4%', down: false },
+      { name: '多模态交互', heat: 85, delta: '+5.1%', down: false },
+      { name: '通用对话', heat: 74, delta: '-1.4%', down: true }
+    ]
+  },
+  {
+    name: '生物医药',
+    sub: '创新药出海 · ADC · 医疗器械',
+    heat: '79.8',
+    delta: '+2.9%',
+    deltaDown: false,
+    dims: [
+      { label: '信源覆盖', value: 81 },
+      { label: '订单能见度', value: 78 },
+      { label: '资金热度', value: 76 },
+      { label: '产能紧度', value: 73 },
+      { label: '政策催化', value: 87 },
+      { label: '海外联动', value: 85 }
+    ],
+    signals: [
+      {
+        tag: 'License-out',
+        time: '42 分钟前',
+        title: '双抗 ADC 临床 II 期数据优效达成，海外大药企首付款刷新今年纪录',
+        desc: '肿瘤联用与自免长效制剂成为跨国药企专利悬崖期重点补强管线。',
+        strength: 86,
+        isDown: false,
+        reportId: 'intel-foreign-flow'
+      },
+      {
+        tag: '院内集采',
+        time: '1 小时前',
+        title: '医保商保多元支付试点目录扩容，高值耗材创新通道审批提速',
+        desc: '神经介入与电生理国产龙头临床放量加快，院内招标环比改善。',
+        strength: 80,
+        isDown: false,
+        reportId: 'intel-pboc-liquidity'
+      },
+      {
+        tag: 'CXO订单',
+        time: '3 小时前',
+        title: '海外早期临床前 CRO 询盘回暖，但大分子 CDMO 产能利用率仍在修复',
+        desc: '生物安全法案落地节奏与海外投融资回暖斜率仍是板块估值核心锚点。',
+        strength: 66,
+        isDown: true,
+        reportId: 'intel-foreign-flow'
+      }
+    ],
+    ranks: [
+      { name: '双抗ADC', heat: 89, delta: '+7.2%', down: false },
+      { name: 'GLP-1口服', heat: 85, delta: '+5.6%', down: false },
+      { name: '电生理耗材', heat: 81, delta: '+3.9%', down: false },
+      { name: 'AI制药', heat: 77, delta: '+2.8%', down: false },
+      { name: '早期CRO', heat: 70, delta: '-1.2%', down: true }
+    ]
+  }
+];
+
+function buildRadarSvgMarkup(dims) {
+  const cx = 134;
+  const cy = 134;
+  const r = 72;
+  const labelR = 88;
+  const levels = [0.25, 0.5, 0.75, 1.0];
+  const n = dims.length;
+
+  const pointAt = (idx, radius) => {
+    const angle = ((-90 + (360 / n) * idx) * Math.PI) / 180;
+    return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+  };
+
+  const rings = levels
+    .map((lv, li) => {
+      const pts = dims.map((_, i) => pointAt(i, r * lv).map((v) => v.toFixed(1)).join(',')).join(' ');
+      const stroke = li === levels.length - 1 ? '#C7DED3' : '#E4EEE9';
+      return `<polygon points="${pts}" fill="${li % 2 === 0 ? 'rgba(244,250,247,0.55)' : 'none'}" stroke="${stroke}" stroke-width="1"/>`;
+    })
+    .join('');
+
+  const axes = dims
+    .map((_, i) => {
+      const [x2, y2] = pointAt(i, r);
+      return `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#E4EEE9" stroke-width="1"/>`;
+    })
+    .join('');
+
+  const dataCoords = dims.map((d, i) => pointAt(i, (Math.max(18, Math.min(100, d.value)) / 100) * r));
+  const dataPointsStr = dataCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const dots = dataCoords
+    .map(
+      ([x, y]) =>
+        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#FFFFFF" stroke="#0E9F6E" stroke-width="2.2"/>`
+    )
+    .join('');
+
+  const labels = dims
+    .map((d, i) => {
+      const angleDeg = -90 + (360 / n) * i;
+      const [lx, ly] = pointAt(i, labelR);
+      let anchor = 'middle';
+      let dy = 3;
+      if (angleDeg === -90) dy = -6;
+      else if (angleDeg === 90) dy = 11;
+      else if (Math.cos((angleDeg * Math.PI) / 180) > 0.2) anchor = 'start';
+      else if (Math.cos((angleDeg * Math.PI) / 180) < -0.2) anchor = 'end';
+      return `<text class="ir-axis-lbl" x="${lx.toFixed(1)}" y="${(ly + dy).toFixed(1)}" text-anchor="${anchor}">${escapeHtml(d.label)}</text>`;
+    })
+    .join('');
+
+  return `
+    <defs>
+      <linearGradient id="irPolyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#34D399" stop-opacity="0.38"/>
+        <stop offset="100%" stop-color="#0E9F6E" stop-opacity="0.14"/>
+      </linearGradient>
+    </defs>
+    ${rings}
+    ${axes}
+    <polygon points="${dataPointsStr}" fill="url(#irPolyGrad)" stroke="#0E9F6E" stroke-width="2.2" stroke-linejoin="round"/>
+    ${dots}
+    ${labels}`;
+}
+
+function bindIndustryRadar(root, ctx) {
+  root.querySelector('[data-ir-back]')?.addEventListener('click', () => ctx.goBack());
+
+  const userTopics = getState().user.topics || [];
+  const orderedSectors = [...RADAR_SECTORS].sort((a, b) => {
+    const aFav = userTopics.includes(a.name) ? 0 : 1;
+    const bFav = userTopics.includes(b.name) ? 0 : 1;
+    return aFav - bFav;
+  });
+
+  const requested = ctx.route?.params?.sector || '';
+  let activeName =
+    orderedSectors.find((s) => s.name === requested)?.name || orderedSectors[0]?.name || 'AI 算力';
+
+  const chipsEl = root.querySelector('#irChips');
+  const totalHeatEl = root.querySelector('#irTotalHeat');
+  const sectorNameEl = root.querySelector('#irSectorName');
+  const sectorSubEl = root.querySelector('#irSectorSub');
+  const sectorDeltaEl = root.querySelector('#irSectorDelta');
+  const radarSvgEl = root.querySelector('#irRadarSvg');
+  const legendEl = root.querySelector('#irLegend');
+  const signalsEl = root.querySelector('#irSignals');
+  const rankScopeEl = root.querySelector('#irRankScope');
+  const ranksEl = root.querySelector('#irRanks');
+  const subBtnEl = root.querySelector('#irSubscribe');
+
+  const syncSubscribeBtn = (sectorName) => {
+    if (!subBtnEl) return;
+    const isSubscribed = (getState().user.radarSubscribedSectors || []).includes(sectorName);
+    subBtnEl.classList.toggle('is-on', isSubscribed);
+    subBtnEl.textContent = isSubscribed
+      ? `✓ 已订阅「${sectorName}」异动提醒`
+      : `订阅「${sectorName}」异动提醒`;
+  };
+
+  const renderSector = () => {
+    const sec = orderedSectors.find((s) => s.name === activeName) || orderedSectors[0];
+    if (!sec) return;
+    activeName = sec.name;
+
+    if (chipsEl) {
+      chipsEl.innerHTML = orderedSectors
+        .map(
+          (s) =>
+            `<button type="button" class="ir-chip ${s.name === activeName ? 'active' : ''}" data-ir-sector="${escapeHtml(s.name)}">${escapeHtml(s.name)}</button>`
+        )
+        .join('');
+      chipsEl.querySelectorAll('[data-ir-sector]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          activeName = chip.getAttribute('data-ir-sector') || activeName;
+          renderSector();
+        });
+      });
+    }
+
+    if (totalHeatEl) totalHeatEl.textContent = sec.heat;
+    if (sectorNameEl) sectorNameEl.textContent = sec.name;
+    if (sectorSubEl) sectorSubEl.textContent = sec.sub;
+    if (sectorDeltaEl) {
+      sectorDeltaEl.textContent = sec.delta;
+      sectorDeltaEl.classList.toggle('up', !sec.deltaDown);
+      sectorDeltaEl.classList.toggle('down', Boolean(sec.deltaDown));
+    }
+    if (radarSvgEl) {
+      radarSvgEl.innerHTML = buildRadarSvgMarkup(sec.dims);
+    }
+    if (legendEl) {
+      legendEl.innerHTML = sec.dims
+        .map((d) => `<span class="ir-legend-item">${escapeHtml(d.label)}<b>${d.value}</b></span>`)
+        .join('');
+    }
+    if (signalsEl) {
+      signalsEl.innerHTML = sec.signals
+        .map(
+          (sig) => `
+          <article class="ir-signal ${sig.isDown ? 'is-down' : ''}" data-ir-rid="${escapeHtml(sig.reportId)}">
+            <div class="ir-signal-head">
+              <span class="ir-sig-tag">${escapeHtml(sig.tag)}</span>
+              <span class="ir-sig-time">${escapeHtml(sig.time)}</span>
+            </div>
+            <div class="ir-sig-title">${escapeHtml(sig.title)}</div>
+            <div class="ir-sig-desc">${escapeHtml(sig.desc)}</div>
+            <div class="ir-sig-bar">
+              <div class="ir-sig-track"><div class="ir-sig-fill" style="width:${sig.strength}%"></div></div>
+              <span class="ir-sig-strength">强度 ${sig.strength}</span>
+            </div>
+          </article>`
+        )
+        .join('');
+      signalsEl.querySelectorAll('[data-ir-rid]').forEach((card) => {
+        card.addEventListener('click', () => {
+          ctx.navigate('report-detail', { id: card.getAttribute('data-ir-rid') });
+        });
+      });
+    }
+    if (rankScopeEl) rankScopeEl.textContent = `${sec.name} · TOP 5`;
+    if (ranksEl) {
+      ranksEl.innerHTML = sec.ranks
+        .map(
+          (r, i) => `
+          <div class="ir-rank" data-ir-q="${escapeHtml(r.name)}">
+            <span class="ir-rank-no">${i + 1}</span>
+            <span class="ir-rank-name">${escapeHtml(r.name)}</span>
+            <div class="ir-rank-track"><div class="ir-rank-fill" style="width:${r.heat}%"></div></div>
+            <span class="ir-rank-heat">${r.heat}</span>
+            <span class="ir-rank-delta ${r.down ? 'down' : ''}">${escapeHtml(r.delta)}</span>
+          </div>`
+        )
+        .join('');
+      ranksEl.querySelectorAll('[data-ir-q]').forEach((row) => {
+        row.addEventListener('click', () => {
+          ctx.navigate('search-results', { q: row.getAttribute('data-ir-q') });
+        });
+      });
+    }
+    syncSubscribeBtn(sec.name);
+  };
+
+  root.querySelector('#irSignalMore')?.addEventListener('click', () => {
+    ctx.navigate('search-results', { q: activeName });
+  });
+
+  subBtnEl?.addEventListener('click', () => {
+    const res = toggleRadarSectorSubscribe(activeName);
+    syncSubscribeBtn(activeName);
+    ctx.toast(res.subscribed ? `已开启「${activeName}」异动早报推送` : `已取消「${activeName}」异动订阅`);
+  });
+
+  renderSector();
+}
+
+/* ------------------------------------------------------------------ */
+/* 编辑个人资料独立页（edit-profile）                                   */
+/* ------------------------------------------------------------------ */
+
+const PRESET_AVATARS = [
+  { label: '默认研究员', src: 'assets/media/user_avatar_real.png' },
+  { label: '机构投研', src: 'assets/icons/role_invest.png' },
+  { label: '科技极客', src: 'assets/icons/role_tech.png' },
+  { label: '产业创立者', src: 'assets/icons/role_founder.png' },
+  { label: '产品策略', src: 'assets/icons/role_product.png' },
+  { label: '财经媒体', src: 'assets/icons/role_media.png' }
+];
+
+function compressAvatarFile(file, maxSize = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const c2d = canvas.getContext('2d');
+        if (!c2d) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        c2d.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function bindEditProfile(root, ctx) {
+  root.querySelector('[data-ep-back]')?.addEventListener('click', () => ctx.goBack());
+
+  const u = getState().user;
+  const draft = {
+    name: u.name || '林知远',
+    avatar: u.avatar || '',
+    gender: u.gender || '男',
+    region: u.region || '上海',
+    bio: u.bio ?? '',
+    role: u.role || '行业研究员',
+    org: u.org ?? '',
+    jobTitle: u.jobTitle ?? '',
+    topics: Array.isArray(u.topics) && u.topics.length ? [...u.topics] : ['AI 算力', '半导体'],
+    phone: u.phone ?? '',
+    email: u.email ?? ''
+  };
+  let pwdLabel = '已设置';
+
+  const avatarImg = root.querySelector('#epAvatar');
+  const uidPill = root.querySelector('#epUidPill');
+  const vUid = root.querySelector('#epVUid');
+  const vPwd = root.querySelector('#epVPwd');
+  const vNickname = root.querySelector('#epVNickname');
+  const vGender = root.querySelector('#epVGender');
+  const vRegion = root.querySelector('#epVRegion');
+  const vBio = root.querySelector('#epVBio');
+  const vRole = root.querySelector('#epVRole');
+  const vOrg = root.querySelector('#epVOrg');
+  const vJobTitle = root.querySelector('#epVJobTitle');
+  const vTopics = root.querySelector('#epVTopics');
+  const vPhone = root.querySelector('#epVPhone');
+  const vEmail = root.querySelector('#epVEmail');
+
+  const syncView = () => {
+    if (avatarImg) avatarImg.src = draft.avatar || 'assets/media/user_avatar_real.png';
+    if (uidPill) uidPill.textContent = `UID: ${u.uid} · ${u.isPro ? 'PRO' : u.level || 'LV.3'}`;
+    if (vUid) vUid.textContent = u.uid;
+    if (vPwd) vPwd.textContent = pwdLabel;
+    if (vNickname) vNickname.textContent = draft.name;
+    if (vGender) vGender.textContent = draft.gender || '保密';
+    if (vRegion) vRegion.textContent = draft.region || '上海';
+    if (vBio) {
+      const hasBio = Boolean(String(draft.bio || '').trim());
+      vBio.textContent = hasBio ? draft.bio : '一句话介绍你的研究方向';
+      vBio.classList.toggle('is-empty', !hasBio);
+    }
+    if (vRole) vRole.textContent = draft.role || '行业研究员';
+    if (vOrg) {
+      const hasOrg = Boolean(String(draft.org || '').trim());
+      vOrg.textContent = hasOrg ? draft.org : '未填写';
+      vOrg.classList.toggle('is-empty', !hasOrg);
+    }
+    if (vJobTitle) {
+      const hasJob = Boolean(String(draft.jobTitle || '').trim());
+      vJobTitle.textContent = hasJob ? draft.jobTitle : '未填写';
+      vJobTitle.classList.toggle('is-empty', !hasJob);
+    }
+    if (vTopics) {
+      vTopics.innerHTML = draft.topics.length
+        ? draft.topics.map((t) => `<span class="ep-tag">${escapeHtml(t)}</span>`).join('')
+        : '<span class="ep-row-v is-empty">请选择关注方向</span>';
+    }
+    if (vPhone) {
+      const hasPhone = Boolean(String(draft.phone || '').trim());
+      vPhone.textContent = hasPhone ? draft.phone : '未绑定';
+      vPhone.classList.toggle('is-empty', !hasPhone);
+    }
+    if (vEmail) {
+      const hasEmail = Boolean(String(draft.email || '').trim());
+      vEmail.textContent = hasEmail ? draft.email : '未绑定';
+      vEmail.classList.toggle('is-empty', !hasEmail);
+    }
+  };
+
+  const openChipPickerSheet = ({ title, options, current, onConfirm }) => {
+    let picked = current;
+    ctx.openSheet({
+      title,
+      bodyHtml: `
+        <div class="guda-chip-grid" id="epChipGrid">
+          ${options.map((o) => `<button type="button" class="guda-chip-opt ${o === picked ? 'active' : ''}" data-ep-opt="${escapeHtml(o)}">${escapeHtml(o)}</button>`).join('')}
+        </div>
+        <button type="button" class="guda-primary-btn" id="epChipOk">确定</button>`,
+      onBind: (sheet) => {
+        sheet.querySelectorAll('[data-ep-opt]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sheet.querySelectorAll('[data-ep-opt]').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            picked = btn.getAttribute('data-ep-opt') || picked;
+          });
+        });
+        sheet.querySelector('#epChipOk')?.addEventListener('click', () => {
+          onConfirm(picked);
+          syncView();
+          ctx.closeSheet();
+        });
+      }
+    });
+  };
+
+  const openTextFieldSheet = ({
+    title,
+    value = '',
+    placeholder = '',
+    maxLength = 40,
+    multiline = false,
+    validate,
+    onConfirm
+  }) => {
+    ctx.openSheet({
+      title,
+      bodyHtml: `
+        ${
+          multiline
+            ? `<textarea class="guda-textarea" id="epTextInput" maxlength="${maxLength}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>
+               <div style="text-align:right;font-size:11px;color:#808a94;" id="epCharCount">${String(value || '').length} / ${maxLength}</div>`
+            : `<input class="guda-input" id="epTextInput" value="${escapeHtml(value)}" maxlength="${maxLength}" placeholder="${escapeHtml(placeholder)}" />`
+        }
+        <button type="button" class="guda-primary-btn" id="epTextOk">确定</button>`,
+      onBind: (sheet) => {
+        const inputEl = sheet.querySelector('#epTextInput');
+        const countEl = sheet.querySelector('#epCharCount');
+        if (multiline && inputEl && countEl) {
+          inputEl.addEventListener('input', () => {
+            countEl.textContent = `${inputEl.value.length} / ${maxLength}`;
+          });
+        }
+        inputEl?.focus();
+        sheet.querySelector('#epTextOk')?.addEventListener('click', () => {
+          const val = String(inputEl?.value || '').trim();
+          const err = validate ? validate(val) : '';
+          if (err) {
+            ctx.toast(err);
+            return;
+          }
+          onConfirm(val);
+          syncView();
+          ctx.closeSheet();
+        });
+      }
+    });
+  };
+
+  root.querySelector('#epAvatarCard')?.addEventListener('click', () => {
+    const currentSrc = draft.avatar || 'assets/media/user_avatar_real.png';
+    ctx.openSheet({
+      title: '更换头像',
+      bodyHtml: `
+        <div class="ep-avatar-grid">
+          ${PRESET_AVATARS.map(
+            (av) => `
+            <button type="button" class="ep-avatar-opt ${currentSrc === av.src ? 'is-active' : ''}" data-av-src="${escapeHtml(av.src)}">
+              <img src="${escapeHtml(av.src)}" alt="${escapeHtml(av.label)}" />
+              <span>${escapeHtml(av.label)}</span>
+            </button>`
+          ).join('')}
+        </div>
+        <label class="ep-upload-btn" for="epAvatarUpload">从本地相册选择图片</label>
+        <input type="file" id="epAvatarUpload" accept="image/*" style="display:none;" />`,
+      onBind: (sheet) => {
+        sheet.querySelectorAll('[data-av-src]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const src = btn.getAttribute('data-av-src') || '';
+            draft.avatar = src === 'assets/media/user_avatar_real.png' ? '' : src;
+            syncView();
+            ctx.closeSheet();
+            ctx.toast('头像已选定，点击保存后生效');
+          });
+        });
+        sheet.querySelector('#epAvatarUpload')?.addEventListener('change', async (e) => {
+          const file = e.target?.files?.[0];
+          if (!file) return;
+          try {
+            draft.avatar = await compressAvatarFile(file, 256);
+            syncView();
+            ctx.closeSheet();
+            ctx.toast('已载入新头像，点击保存后生效');
+          } catch {
+            ctx.toast('图片读取失败，请换一张再试');
+          }
+        });
+      }
+    });
+  });
+
+  const rowHandlers = {
+    nickname: () =>
+      openTextFieldSheet({
+        title: '修改昵称',
+        value: draft.name,
+        placeholder: '2–16 个字符',
+        maxLength: 16,
+        validate: (v) => (v.length < 2 ? '昵称至少需要 2 个字' : ''),
+        onConfirm: (v) => {
+          draft.name = v;
+        }
+      }),
+    gender: () =>
+      openChipPickerSheet({
+        title: '选择性别',
+        options: ['男', '女', '保密'],
+        current: draft.gender,
+        onConfirm: (v) => {
+          draft.gender = v;
+        }
+      }),
+    region: () => {
+      const cities = ['上海', '北京', '深圳', '杭州', '香港', '新加坡'];
+      ctx.openSheet({
+        title: '选择所在地',
+        bodyHtml: `
+          <div class="guda-chip-grid" id="epCityGrid">
+            ${cities.map((c) => `<button type="button" class="guda-chip-opt ${c === draft.region ? 'active' : ''}" data-ep-city="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}
+          </div>
+          <input class="guda-input" id="epCityCustom" value="${escapeHtml(draft.region)}" maxlength="20" placeholder="或输入其他城市/地区" />
+          <button type="button" class="guda-primary-btn" id="epCityOk">确定</button>`,
+        onBind: (sheet) => {
+          const customInput = sheet.querySelector('#epCityCustom');
+          sheet.querySelectorAll('[data-ep-city]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              sheet.querySelectorAll('[data-ep-city]').forEach((b) => b.classList.remove('active'));
+              btn.classList.add('active');
+              if (customInput) customInput.value = btn.getAttribute('data-ep-city') || '';
+            });
+          });
+          sheet.querySelector('#epCityOk')?.addEventListener('click', () => {
+            const val = String(customInput?.value || '').trim();
+            if (!val) {
+              ctx.toast('请输入所在地');
+              return;
+            }
+            draft.region = val;
+            syncView();
+            ctx.closeSheet();
+          });
+        }
+      });
+    },
+    bio: () =>
+      openTextFieldSheet({
+        title: '编辑个性签名',
+        value: draft.bio,
+        placeholder: '介绍一下你关注的产业链与研究偏好（最多 80 字）',
+        maxLength: 80,
+        multiline: true,
+        onConfirm: (v) => {
+          draft.bio = v;
+        }
+      }),
+    role: () =>
+      openChipPickerSheet({
+        title: '选择研究身份',
+        options: ['行业研究员', '投资经理', '战略与产业分析', '技术研发专家', '创始人与高管'],
+        current: draft.role,
+        onConfirm: (v) => {
+          draft.role = v;
+        }
+      }),
+    org: () =>
+      openTextFieldSheet({
+        title: '所属机构',
+        value: draft.org,
+        placeholder: '如：咕哒研究院 / 某公募投研部',
+        maxLength: 24,
+        onConfirm: (v) => {
+          draft.org = v;
+        }
+      }),
+    jobTitle: () =>
+      openTextFieldSheet({
+        title: '职位头衔',
+        value: draft.jobTitle,
+        placeholder: '如：资深行业研究员',
+        maxLength: 24,
+        onConfirm: (v) => {
+          draft.jobTitle = v;
+        }
+      }),
+    topics: () => {
+      const allTopics = ['AI 算力', '半导体', '新能源', '全球宏观', '大模型', '生物医药'];
+      const picked = new Set(draft.topics);
+      ctx.openSheet({
+        title: '选择关注方向（至少 1 项）',
+        bodyHtml: `
+          <div class="guda-chip-grid" id="epTopicGrid">
+            ${allTopics.map((t) => `<button type="button" class="guda-chip-opt ${picked.has(t) ? 'active' : ''}" data-ep-topic="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('')}
+          </div>
+          <button type="button" class="guda-primary-btn" id="epTopicsOk">保存关注方向</button>`,
+        onBind: (sheet) => {
+          sheet.querySelectorAll('[data-ep-topic]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const t = btn.getAttribute('data-ep-topic');
+              if (!t) return;
+              if (picked.has(t)) {
+                if (picked.size <= 1) {
+                  ctx.toast('请至少保留 1 个关注方向');
+                  return;
+                }
+                picked.delete(t);
+                btn.classList.remove('active');
+              } else {
+                picked.add(t);
+                btn.classList.add('active');
+              }
+            });
+          });
+          sheet.querySelector('#epTopicsOk')?.addEventListener('click', () => {
+            draft.topics = allTopics.filter((t) => picked.has(t));
+            syncView();
+            ctx.closeSheet();
+          });
+        }
+      });
+    },
+    phone: () =>
+      openTextFieldSheet({
+        title: '更换绑定手机号',
+        value: '',
+        placeholder: '请输入 11 位中国大陆手机号',
+        maxLength: 11,
+        validate: (v) => (/^1[3-9]\d{9}$/.test(v) ? '' : '请输入有效的 11 位手机号'),
+        onConfirm: (v) => {
+          draft.phone = `${v.slice(0, 3)}****${v.slice(-4)}`;
+        }
+      }),
+    email: () =>
+      openTextFieldSheet({
+        title: '绑定工作邮箱',
+        value: draft.email,
+        placeholder: '输入邮箱地址，留空则解除绑定',
+        maxLength: 50,
+        validate: (v) => (!v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? '' : '请输入格式正确的邮箱地址'),
+        onConfirm: (v) => {
+          draft.email = v;
+        }
+      }),
+    password: () => {
+      ctx.openSheet({
+        title: '修改登录密码',
+        bodyHtml: `
+          <input class="guda-input" id="epNewPwd" type="password" placeholder="请输入新密码（至少 6 位）" maxlength="32" />
+          <input class="guda-input" id="epNewPwd2" type="password" placeholder="请再次确认新密码" maxlength="32" />
+          <button type="button" class="guda-primary-btn" id="epPwdOk">确认修改</button>`,
+        onBind: (sheet) => {
+          sheet.querySelector('#epPwdOk')?.addEventListener('click', () => {
+            const p1 = String(sheet.querySelector('#epNewPwd')?.value || '');
+            const p2 = String(sheet.querySelector('#epNewPwd2')?.value || '');
+            if (p1.length < 6) {
+              ctx.toast('新密码至少需要 6 位');
+              return;
+            }
+            if (p1 !== p2) {
+              ctx.toast('两次输入的密码不一致');
+              return;
+            }
+            pwdLabel = '刚刚更新';
+            syncView();
+            ctx.closeSheet();
+            ctx.toast('登录密码已更新（演示模式本地生效）');
+          });
+        }
+      });
+    },
+    uid: () => {
+      navigator.clipboard?.writeText(String(u.uid)).catch(() => {});
+      ctx.toast(`已复制咕哒 UID：${u.uid}`);
+    }
+  };
+
+  root.querySelectorAll('.ep-row[data-ep]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const key = row.getAttribute('data-ep');
+      rowHandlers[key]?.();
+    });
+  });
+
+  const commitSave = () => {
+    updateUserProfile(draft);
+    ctx.toast('个人资料已保存');
+    ctx.goBack();
+  };
+
+  root.querySelector('#epSaveTop')?.addEventListener('click', commitSave);
+  root.querySelector('#epSave')?.addEventListener('click', commitSave);
+
+  syncView();
+}
+
+/* ------------------------------------------------------------------ */
+/* 第 2 批新增 3 个独立页：topic-hub / weekly-report / report-quota     */
+/* ------------------------------------------------------------------ */
+
+function bindTopicHub(root, ctx) {
+  root.querySelector('[data-th-back]')?.addEventListener('click', () => ctx.goBack());
+  root.querySelector('#thCreateBtn')?.addEventListener('click', () => openCreateFolderSheet(ctx));
+
+  let activeFilter = '全部';
+  const countPillEl = root.querySelector('#thCountPill');
+  const heroCardEl = root.querySelector('#thHeroCard');
+  const filterRowEl = root.querySelector('#thFilterRow');
+  const listEl = root.querySelector('#thList');
+
+  const renderTopicHub = () => {
+    const st = getState();
+    const folders = st.folders || [];
+    const followedSet = new Set(st.user.followedTopicIds || []);
+
+    if (countPillEl) countPillEl.textContent = `共 ${folders.length} 个专题`;
+
+    const featured = folders.find((f) => f.id === 'ai-chip') || folders[0];
+    if (heroCardEl && featured) {
+      const fCount = getFolderItems(featured.id).length || featured.count || 0;
+      const heroCover =
+        featured.id === 'ai-chip'
+          ? 'assets/media/topic_cover_datacenter.png'
+          : featured.cover || 'assets/media/topic_cover_datacenter.png';
+      heroCardEl.innerHTML = `
+        <div class="th-hero-top">
+          <div class="th-hero-main">
+            <span class="th-hero-kicker">今日主推 · ${escapeHtml(featured.tag || '深度专题')}</span>
+            <h2 class="th-hero-title">${escapeHtml(featured.name)}</h2>
+            <p class="th-hero-desc">${escapeHtml(featured.desc || '')}</p>
+          </div>
+          <div class="th-hero-thumb">
+            <img src="${escapeHtml(heroCover)}" alt="${escapeHtml(featured.name)}" />
+          </div>
+        </div>
+        <div class="th-hero-foot">
+          <span class="th-hero-meta">收录 ${fCount} 篇深度研报 · ${escapeHtml(featured.updated || '今日更新')}</span>
+          <span class="th-hero-cta">进入专题 ›</span>
+        </div>`;
+      heroCardEl.onclick = () => ctx.navigate('folder-detail', { id: featured.id });
+    }
+
+    const dynamicTags = [...new Set(folders.map((f) => f.tag).filter(Boolean))];
+    const filterKeys = ['全部', '今日更新', '已追更', ...dynamicTags];
+    if (!filterKeys.includes(activeFilter)) activeFilter = '全部';
+
+    if (filterRowEl) {
+      filterRowEl.innerHTML = filterKeys
+        .map(
+          (k) =>
+            `<button type="button" class="th-chip ${k === activeFilter ? 'active' : ''}" data-th-chip="${escapeHtml(k)}">${escapeHtml(k)}</button>`
+        )
+        .join('');
+      filterRowEl.querySelectorAll('[data-th-chip]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeFilter = btn.getAttribute('data-th-chip') || '全部';
+          renderTopicHub();
+        });
+      });
+    }
+
+    const orderedFolders =
+      activeFilter === '全部'
+        ? [
+            ...folders.filter((f) => f.id === 'semi-chain'),
+            ...folders.filter((f) => f.id !== 'semi-chain' && f.id !== featured?.id),
+            ...folders.filter((f) => f.id === featured?.id)
+          ]
+        : folders;
+
+    const filtered = orderedFolders.filter((f) => {
+      if (activeFilter === '全部') return true;
+      if (activeFilter === '今日更新') return String(f.updated || '').includes('今日');
+      if (activeFilter === '已追更') return followedSet.has(f.id);
+      return f.tag === activeFilter;
+    });
+
+    if (listEl) {
+      listEl.innerHTML = filtered.length
+        ? filtered
+            .map((f) => {
+              const cnt = getFolderItems(f.id).length || f.count || 0;
+              const isFollowed = followedSet.has(f.id);
+              const cover = f.cover || 'assets/media/topic_cover_datacenter.png';
+              return `
+                <article class="th-card" data-th-id="${escapeHtml(f.id)}">
+                  <div class="th-cover-wrap">
+                    <img src="${escapeHtml(cover)}" alt="${escapeHtml(f.name)}" />
+                    <span class="th-cover-tag">${escapeHtml(f.tag || '专题')}</span>
+                  </div>
+                  <div class="th-card-body">
+                    <div class="th-card-title">${escapeHtml(f.name)}</div>
+                    <div class="th-card-desc">${escapeHtml(f.desc || '')}</div>
+                    <div class="th-card-foot">
+                      <span class="th-card-meta">收录 ${cnt} 篇 · ${escapeHtml(f.updated || '近期更新')}</span>
+                      <button type="button" class="th-follow-btn ${isFollowed ? 'is-on' : ''}" data-th-follow="${escapeHtml(f.id)}">${isFollowed ? '✓ 已追更' : '+ 追更'}</button>
+                    </div>
+                  </div>
+                </article>`;
+            })
+            .join('')
+        : '<div class="th-empty">当前筛选下暂无专题，可切换「全部」或新建专题</div>';
+
+      listEl.querySelectorAll('[data-th-follow]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const fid = btn.getAttribute('data-th-follow');
+          if (!fid) return;
+          const target = folders.find((f) => f.id === fid);
+          const res = toggleFollowTopic(fid);
+          ctx.toast(res.followed ? `已追更「${target?.name || '专题'}」` : `已取消追更「${target?.name || '专题'}」`);
+          renderTopicHub();
+        });
+      });
+
+      listEl.querySelectorAll('.th-card[data-th-id]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const fid = card.getAttribute('data-th-id');
+          if (fid) ctx.navigate('folder-detail', { id: fid });
+        });
+      });
+    }
+  };
+
+  renderTopicHub();
+}
+
+function bindWeeklyReport(root, ctx) {
+  root.querySelector('[data-wr-back]')?.addEventListener('click', () => ctx.goBack());
+
+  const subBtnEl = root.querySelector('#wrSubBtn');
+  const heroEl = root.querySelector('#wrHero');
+  const filterRowEl = root.querySelector('#wrFilterRow');
+  const listEl = root.querySelector('#wrList');
+
+  let activeFilter = '全部';
+  let heroExpanded = false;
+  const expandedArchiveIds = new Set();
+
+  const renderWeekly = () => {
+    const st = getState();
+    const issues = st.weeklyIssues || [];
+    const cachedSet = new Set(st.user.weeklyCachedIds || []);
+    const subOn = st.user.weeklySubscribed !== false;
+
+    if (subBtnEl) {
+      subBtnEl.textContent = subOn ? '✓ 周五自动发' : '开启周五推送';
+      subBtnEl.classList.toggle('is-off', !subOn);
+    }
+
+    const latest = issues[0];
+    if (heroEl && latest) {
+      const isCached = cachedSet.has(latest.id);
+      const topBullets = (latest.highlights || []).slice(0, 2);
+      const relChips = (latest.relatedReportIds || [])
+        .map((rid) => {
+          const rep = getReportById(rid);
+          return `<button type="button" class="wr-rel-chip" data-wr-rid="${escapeHtml(rid)}">精读：${escapeHtml(rep?.shortTitle || rep?.title || rid)} ›</button>`;
+        })
+        .join('');
+
+      heroEl.innerHTML = `
+        <span class="wr-hero-wm" aria-hidden="true">VOL.${latest.issueNo}</span>
+        <div class="wr-hero-top">
+          <span class="wr-issue-pill">Vol.${latest.issueNo} · 本周最新</span>
+          <span class="wr-date">${escapeHtml(latest.publishDate || latest.dateRange || '')}</span>
+        </div>
+        <div class="wr-hero-mid">
+          <div class="wr-hero-text">
+            <h2 class="wr-hero-title">${escapeHtml(latest.title)}</h2>
+            <ul class="wr-hero-bullets">
+              ${topBullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+            </ul>
+          </div>
+          <div class="wr-mag-cover">
+            <img src="${escapeHtml(latest.cover || 'assets/media/topic_cover_datacenter.png')}" alt="Vol.${latest.issueNo}" />
+            <span class="wr-mag-badge">${latest.readMinutes || 6}分钟</span>
+          </div>
+        </div>
+        <div class="wr-hero-actions">
+          <button type="button" class="wr-btn-light" id="wrHeroExpandBtn">${heroExpanded ? '收起精读摘要 ▴' : '展开精读摘要 ▾'}</button>
+          <button type="button" class="wr-btn-ghost ${isCached ? 'is-cached' : ''}" id="wrHeroCacheBtn">${isCached ? '✓ 已缓存离线' : '缓存离线阅读'}</button>
+        </div>
+        <div class="wr-hero-expand" id="wrHeroBody" ${heroExpanded ? '' : 'hidden'}>
+          ${(latest.highlights || []).map((hl, idx) => `<div class="wr-hl-card">${idx + 1}. ${escapeHtml(hl)}</div>`).join('')}
+          ${relChips ? `<div class="wr-rel-row">${relChips}</div>` : ''}
+        </div>`;
+
+      heroEl.querySelector('#wrHeroExpandBtn')?.addEventListener('click', () => {
+        heroExpanded = !heroExpanded;
+        renderWeekly();
+      });
+      heroEl.querySelector('#wrHeroCacheBtn')?.addEventListener('click', () => {
+        const res = toggleWeeklyCache(latest.id);
+        ctx.toast(res.cached ? `Vol.${latest.issueNo} 已保存至离线缓存` : `已移除 Vol.${latest.issueNo} 离线缓存`);
+        renderWeekly();
+      });
+      heroEl.querySelectorAll('[data-wr-rid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rid = btn.getAttribute('data-wr-rid');
+          if (rid) ctx.navigate('report-detail', { id: rid });
+        });
+      });
+    }
+
+    const dynamicTags = [...new Set(issues.map((i) => i.tag).filter(Boolean))];
+    const filterKeys = ['全部', '已缓存', ...dynamicTags];
+    if (!filterKeys.includes(activeFilter)) activeFilter = '全部';
+
+    if (filterRowEl) {
+      filterRowEl.innerHTML = filterKeys
+        .map((k) => {
+          const label = k === '全部' ? `全部 ${issues.length} 期` : k;
+          return `<button type="button" class="wr-chip ${k === activeFilter ? 'active' : ''}" data-wr-chip="${escapeHtml(k)}">${escapeHtml(label)}</button>`;
+        })
+        .join('');
+      filterRowEl.querySelectorAll('[data-wr-chip]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeFilter = btn.getAttribute('data-wr-chip') || '全部';
+          renderWeekly();
+        });
+      });
+    }
+
+    const archiveList =
+      activeFilter === '全部'
+        ? issues.slice(1)
+        : issues.filter((item) => {
+            if (activeFilter === '已缓存') return cachedSet.has(item.id);
+            return item.tag === activeFilter;
+          });
+
+    if (listEl) {
+      listEl.innerHTML = archiveList.length
+        ? archiveList
+            .map((item) => {
+              const isCached = cachedSet.has(item.id);
+              const isExp = expandedArchiveIds.has(item.id);
+              const relLinks = (item.relatedReportIds || [])
+                .map((rid) => {
+                  const rep = getReportById(rid);
+                  return `<button type="button" class="wr-detail-link" data-wr-rid="${escapeHtml(rid)}">${escapeHtml(rep?.shortTitle || rep?.title || rid)} ›</button>`;
+                })
+                .join('');
+              return `
+                <article class="wr-card" data-wr-id="${escapeHtml(item.id)}">
+                  <div class="wr-card-main">
+                    <div class="wr-cover-sm">
+                      <img src="${escapeHtml(item.cover || 'assets/media/topic_cover_datacenter.png')}" alt="Vol.${item.issueNo}" />
+                      <span class="wr-vol-tag">Vol.${item.issueNo}</span>
+                    </div>
+                    <div class="wr-card-info">
+                      <div class="wr-card-meta-top">
+                        <span class="wr-tag">${escapeHtml(item.tag || '周报')}</span>
+                        <span class="wr-pub-date">${escapeHtml(item.publishDate || item.dateRange || '')}</span>
+                      </div>
+                      <div class="wr-card-title">${escapeHtml(item.title)}</div>
+                      <div class="wr-card-foot">
+                        <span class="wr-len">${escapeHtml(item.wordCount || '3.8千字')} · ${item.readMinutes || 5}分钟</span>
+                        <div class="wr-card-btns">
+                          <button type="button" class="wr-sm-btn ${isExp ? 'is-on' : ''}" data-wr-exp="${escapeHtml(item.id)}">${isExp ? '收起 ▴' : '精读摘要 ▾'}</button>
+                          <button type="button" class="wr-sm-btn ${isCached ? 'is-on' : ''}" data-wr-cache="${escapeHtml(item.id)}">${isCached ? '✓ 已缓存' : '离线缓存'}</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  ${
+                    isExp
+                      ? `<div class="wr-card-detail">
+                          ${(item.highlights || []).map((hl, idx) => `<div class="wr-detail-item">${idx + 1}. ${escapeHtml(hl)}</div>`).join('')}
+                          ${relLinks ? `<div class="wr-detail-rel">${relLinks}</div>` : ''}
+                        </div>`
+                      : ''
+                  }
+                </article>`;
+            })
+            .join('')
+        : '<div style="text-align:center;color:#9CA3AF;font-size:12px;padding:22px;background:#fff;border-radius:16px;">当前筛选下暂无对应期号周报</div>';
+
+      listEl.querySelectorAll('[data-wr-exp]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-wr-exp');
+          if (!id) return;
+          if (expandedArchiveIds.has(id)) expandedArchiveIds.delete(id);
+          else expandedArchiveIds.add(id);
+          renderWeekly();
+        });
+      });
+
+      listEl.querySelectorAll('[data-wr-cache]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-wr-cache');
+          const target = issues.find((i) => i.id === id);
+          if (!id) return;
+          const res = toggleWeeklyCache(id);
+          ctx.toast(res.cached ? `Vol.${target?.issueNo || ''} 已缓存至离线阅读` : `已取消 Vol.${target?.issueNo || ''} 缓存`);
+          renderWeekly();
+        });
+      });
+
+      listEl.querySelectorAll('[data-wr-rid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rid = btn.getAttribute('data-wr-rid');
+          if (rid) ctx.navigate('report-detail', { id: rid });
+        });
+      });
+    }
+  };
+
+  subBtnEl?.addEventListener('click', () => {
+    const nextOn = toggleWeeklySubscribe();
+    ctx.toast(nextOn ? '已开启每周五专属周报推送' : '已暂停周五周报自动推送');
+    renderWeekly();
+  });
+
+  renderWeekly();
+}
+
+function bindReportQuota(root, ctx) {
+  root.querySelector('[data-rq-back]')?.addEventListener('click', () => ctx.goBack());
+  root.querySelector('#rqGoPerks')?.addEventListener('click', () => ctx.navigate('my-perks'));
+  root.querySelector('#rqProBar')?.addEventListener('click', () => ctx.navigate('vip-pro'));
+
+  const ringArcEl = root.querySelector('#rqRingArc');
+  const ringNumEl = root.querySelector('#rqRingNum');
+  const ringLblEl = root.querySelector('#rqRingLbl');
+  const heroTitleEl = root.querySelector('#rqHeroTitle');
+  const totalInEl = root.querySelector('#rqTotalIn');
+  const totalOutEl = root.querySelector('#rqTotalOut');
+  const proTxtEl = root.querySelector('#rqProTxt');
+  const proGoEl = root.querySelector('#rqProGo');
+  const codeInputEl = root.querySelector('#rqCodeInput');
+  const redeemBtnEl = root.querySelector('#rqRedeemBtn');
+  const taskListEl = root.querySelector('#rqTaskList');
+  const logFilterEl = root.querySelector('#rqLogFilter');
+  const logListEl = root.querySelector('#rqLogList');
+
+  let activeLogTab = 'all';
+
+  const parseQuotaCount = (deltaStr) => {
+    const m = String(deltaStr || '').match(/([+-]?\d+)\s*份/);
+    return m ? Math.abs(Number(m[1])) : 0;
+  };
+
+  const renderQuota = () => {
+    const st = getState();
+    const u = st.user;
+    const logs = u.creditLogs || [];
+
+    let sumIn = 0;
+    let sumOut = 0;
+    logs.forEach((l) => {
+      const n = parseQuotaCount(l.delta);
+      if (l.type === 'spend') sumOut += n;
+      else sumIn += n;
+    });
+
+    const circumference = 251.33;
+    const isPro = Boolean(u.isPro);
+    const totalBase = Math.max(1, sumIn || ((u.credits || 0) + sumOut) || 10);
+    const pct = isPro ? 1 : Math.min(1, Math.max(0.08, (u.credits || 0) / totalBase));
+    if (ringArcEl) ringArcEl.setAttribute('stroke-dashoffset', (circumference * (1 - pct)).toFixed(1));
+    if (ringNumEl) ringNumEl.textContent = isPro ? '∞' : String(u.credits ?? 0);
+    if (ringLblEl) ringLblEl.textContent = isPro ? 'Pro畅读' : '可用份数';
+    if (heroTitleEl) heroTitleEl.textContent = isPro ? 'Pro 会员无限畅读中' : '本月研报解锁额度';
+    if (totalInEl) totalInEl.textContent = `+${sumIn} 份`;
+    if (totalOutEl) totalOutEl.textContent = `-${sumOut} 份`;
+    if (proTxtEl) {
+      proTxtEl.textContent = isPro
+        ? `已激活 ${u.proPlan || 'Pro 会员'} · 全站原件免额精读`
+        : '升级 Pro 享无限研报与深度附表';
+    }
+    if (proGoEl) proGoEl.textContent = isPro ? '管理会员 ›' : '查看特权 ›';
+
+    const tasks = [
+      {
+        id: 'signin',
+        svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15l2 2 4-4"/></svg>',
+        name: '每日早读签到打卡',
+        desc: u.signedInToday ? `今日已打卡 · 连续 ${u.streakDays} 天` : '立即打卡即可领取 +2 份研报额度',
+        done: Boolean(u.signedInToday),
+        btnText: u.signedInToday ? '今日已领' : '去打卡 +2'
+      },
+      {
+        id: 'auth',
+        svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9.5 12.5l1.8 1.8 3.5-3.8"/></svg>',
+        name: '完成个人实名认证',
+        desc: u.realNameAuth?.verified || u.verifiedAnalyst ? '已完成脱敏实名认证，+1 份研报额度已到账' : '身份核验通过即赠 +1 份研报额度',
+        done: Boolean(u.realNameAuth?.verified || u.verifiedAnalyst),
+        btnText: u.realNameAuth?.verified || u.verifiedAnalyst ? '已到账' : '去认证 +1'
+      },
+      {
+        id: 'survey',
+        svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>',
+        name: '填写产品体验调研问卷',
+        desc: st.survey?.rewardClaimed ? '感谢参与调研，+1 份研报额度已到账' : '完成 4 部分轻问卷即可额外获赠 +1 份研报额度',
+        done: Boolean(st.survey?.rewardClaimed),
+        btnText: st.survey?.rewardClaimed ? '已到账' : '去填写 +1'
+      }
+    ];
+
+    if (taskListEl) {
+      taskListEl.innerHTML = tasks
+        .map(
+          (t) => `
+          <div class="rq-task-row">
+            <div class="rq-task-left">
+              <span class="rq-task-ico">${t.svg}</span>
+              <div class="rq-task-info">
+                <div class="rq-task-name">${escapeHtml(t.name)}</div>
+                <div class="rq-task-desc">${escapeHtml(t.desc)}</div>
+              </div>
+            </div>
+            <button type="button" class="rq-task-btn ${t.done ? 'done' : 'go'}" data-rq-task="${t.id}">${escapeHtml(t.btnText)}</button>
+          </div>`
+        )
+        .join('');
+
+      taskListEl.querySelectorAll('[data-rq-task]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tid = btn.getAttribute('data-rq-task');
+          if (tid === 'signin') {
+            if (signInDaily()) {
+              ctx.toast('早读签到成功！+2 份研报额度已到账');
+              renderQuota();
+            } else {
+              ctx.toast('今日已完成打卡');
+            }
+          } else if (tid === 'auth') {
+            ctx.navigate('realname-auth');
+          } else if (tid === 'survey') {
+            ctx.navigate('survey-feedback');
+          }
+        });
+      });
+    }
+
+    if (logFilterEl) {
+      logFilterEl.querySelectorAll('[data-rq-tab]').forEach((tab) => {
+        tab.classList.toggle('active', tab.getAttribute('data-rq-tab') === activeLogTab);
+      });
+    }
+
+    const filteredLogs = logs.filter((l) => {
+      if (activeLogTab === 'reward') return l.type !== 'spend';
+      if (activeLogTab === 'spend') return l.type === 'spend';
+      return true;
+    });
+
+    if (logListEl) {
+      logListEl.innerHTML = filteredLogs.length
+        ? filteredLogs
+            .map(
+              (l) => `
+              <div class="rq-log-row">
+                <div>
+                  <div class="rq-log-title">${escapeHtml(l.title)}</div>
+                  <div class="rq-log-time">${escapeHtml(l.time)}</div>
+                </div>
+                <span class="rq-log-delta ${l.type === 'spend' ? 'minus' : 'plus'}">${escapeHtml(l.delta)}</span>
+              </div>`
+            )
+            .join('')
+        : '<div style="text-align:center;color:#9CA3AF;font-size:12px;padding:16px;">暂无该类型额度流水</div>';
+    }
+  };
+
+  root.querySelectorAll('[data-rq-fill]').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const code = pill.getAttribute('data-rq-fill') || '';
+      if (codeInputEl) {
+        codeInputEl.value = code;
+        codeInputEl.focus();
+      }
+    });
+  });
+
+  redeemBtnEl?.addEventListener('click', () => {
+    const raw = String(codeInputEl?.value || '').trim();
+    if (!raw) {
+      ctx.toast('请输入或点击下方演示兑换码');
+      return;
+    }
+    const res = redeemCouponDemo(raw);
+    ctx.toast(res.message);
+    if (res.ok && codeInputEl) codeInputEl.value = '';
+    renderQuota();
+  });
+
+  logFilterEl?.querySelectorAll('[data-rq-tab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeLogTab = tab.getAttribute('data-rq-tab') || 'all';
+      renderQuota();
+    });
+  });
+
+  renderQuota();
+}
+
+/* ------------------------------------------------------------------ */
+/* 12. 第 3 批新独立页面交互（industry-prefs / search-campaign / trend-board） */
+/* ------------------------------------------------------------------ */
+
+function bindIndustryPrefs(root, ctx) {
+  root.querySelector('#ipBackBtn')?.addEventListener('click', () => ctx.goBack());
+
+  const PREF_SECTORS = [
+    { key: 'AI 算力', name: 'AI 算力', sub: '芯片 · 液冷 · 大模型', icon: 'assets/icons/topic_ai.png', color: '#059669', aliases: ['AI 算力', 'AI 算力与大模型', 'AI前沿'] },
+    { key: '半导体', name: '半导体', sub: 'CoWoS · HBM · 设备', icon: 'assets/icons/topic_chip.png', color: '#4F46E5', aliases: ['半导体', '半导体与硬科技'] },
+    { key: '新能源', name: '新能源', sub: '出海 · 电池 · 电网', icon: 'assets/icons/topic_ev.png', color: '#D97706', aliases: ['新能源', '新能源与智造'] },
+    { key: '全球宏观', name: '全球宏观', sub: '央行 · 利率 · 外资', icon: 'assets/icons/topic_finance.png', color: '#0284C7', aliases: ['全球宏观', '宏观与金融市场'] },
+    { key: '生物医药', name: '生物医药', sub: '创新药 · 出海 · 器械', icon: 'assets/icons/topic_bio.png', color: '#E11D48', aliases: ['生物医药', '生物医药与科研'] },
+    { key: '消费与出海', name: '消费与出海', sub: '动销 · 渠道 · 跨境', icon: 'assets/icons/topic_global.png', color: '#7C3AED', aliases: ['消费与出海', '商业消费与出海', '商业消费'] }
+  ];
+
+  const DEFAULT_SELECTED = ['AI 算力', '半导体', '新能源', '全球宏观'];
+  const DEFAULT_WEIGHTS = {
+    'AI 算力': 5,
+    '半导体': 4,
+    '新能源': 3,
+    '全球宏观': 3,
+    '生物医药': 2,
+    '消费与出海': 2
+  };
+
+  const normalizeTopicKey = (raw) => {
+    const clean = String(raw || '').trim();
+    const found = PREF_SECTORS.find((s) => s.key === clean || s.aliases.includes(clean));
+    return found ? found.key : null;
+  };
+
+  const stUser = getState().user || {};
+  const mappedInitial = (Array.isArray(stUser.topics) ? stUser.topics : [])
+    .map(normalizeTopicKey)
+    .filter(Boolean);
+  let selectedSet = new Set(mappedInitial.length ? mappedInitial : DEFAULT_SELECTED);
+  let weights = { ...DEFAULT_WEIGHTS, ...(stUser.industryWeights || {}) };
+  let flags = {
+    verifiedFirst: stUser.prefFlags?.verifiedFirst !== false,
+    muteUnfollowedAlerts: Boolean(stUser.prefFlags?.muteUnfollowedAlerts)
+  };
+  let isDirty = false;
+
+  const countBadgeEl = root.querySelector('#ipCountBadge');
+  const allocBarEl = root.querySelector('#ipAllocBar');
+  const allocLegendEl = root.querySelector('#ipAllocLegend');
+  const gridEl = root.querySelector('#ipGrid');
+  const weightListEl = root.querySelector('#ipWeightList');
+  const flagVerBtn = root.querySelector('#ipFlagVerified');
+  const flagMuteBtn = root.querySelector('#ipFlagMute');
+  const dirtyHintEl = root.querySelector('#ipDirtyHint');
+  const saveBtnEl = root.querySelector('#ipSaveBtn');
+
+  const syncFlagsUi = () => {
+    if (flagVerBtn) {
+      flagVerBtn.classList.toggle('is-on', flags.verifiedFirst);
+      flagVerBtn.setAttribute('aria-checked', String(flags.verifiedFirst));
+    }
+    if (flagMuteBtn) {
+      flagMuteBtn.classList.toggle('is-on', flags.muteUnfollowedAlerts);
+      flagMuteBtn.setAttribute('aria-checked', String(flags.muteUnfollowedAlerts));
+    }
+  };
+
+  const syncFooterUi = () => {
+    if (dirtyHintEl) {
+      dirtyHintEl.textContent = isDirty ? '配比已微调，点击右侧立即生效' : `当前共 ${selectedSet.size} 个赛道参与首页推荐`;
+    }
+    if (saveBtnEl) {
+      saveBtnEl.classList.toggle('is-dirty', isDirty);
+    }
+  };
+
+  const renderAllocation = () => {
+    const activeList = PREF_SECTORS.filter((s) => selectedSet.has(s.key));
+    const totalW = Math.max(
+      1,
+      activeList.reduce((acc, s) => acc + Math.max(1, Number(weights[s.key] || 3)), 0)
+    );
+    if (countBadgeEl) countBadgeEl.textContent = `已选 ${activeList.length} / ${PREF_SECTORS.length}`;
+    if (allocBarEl) {
+      allocBarEl.innerHTML = activeList
+        .map((s) => {
+          const w = Math.max(1, Number(weights[s.key] || 3));
+          const pct = (w / totalW) * 100;
+          return `<div class="ip-alloc-seg" style="width:${pct.toFixed(1)}%;background:${s.color};" title="${escapeHtml(s.name)}"></div>`;
+        })
+        .join('');
+    }
+    if (allocLegendEl) {
+      allocLegendEl.innerHTML = activeList
+        .map((s) => {
+          const w = Math.max(1, Number(weights[s.key] || 3));
+          const pct = Math.round((w / totalW) * 100);
+          return `<span class="ip-leg-item"><span class="ip-leg-dot" style="background:${s.color};"></span>${escapeHtml(s.name)} ${pct}%</span>`;
+        })
+        .join('');
+    }
+  };
+
+  const renderGrid = () => {
+    if (!gridEl) return;
+    gridEl.innerHTML = PREF_SECTORS.map((s) => {
+      const sel = selectedSet.has(s.key);
+      return `
+        <button type="button" class="ip-sector-card ${sel ? 'is-selected' : ''}" data-ip-sector="${escapeHtml(s.key)}">
+          <div class="ip-sector-ico"><img src="${escapeHtml(s.icon)}" alt="${escapeHtml(s.name)}" /></div>
+          <div class="ip-sector-meta">
+            <div class="ip-sector-name">${escapeHtml(s.name)}</div>
+            <div class="ip-sector-sub">${escapeHtml(s.sub)}</div>
+          </div>
+          <span class="ip-check-badge">${sel ? '✓' : ''}</span>
+        </button>`;
+    }).join('');
+
+    gridEl.querySelectorAll('[data-ip-sector]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-ip-sector');
+        if (!key) return;
+        if (selectedSet.has(key)) {
+          if (selectedSet.size <= 1) {
+            ctx.toast('请至少保留 1 个关注赛道');
+            return;
+          }
+          selectedSet.delete(key);
+        } else {
+          selectedSet.add(key);
+        }
+        isDirty = true;
+        renderAll();
+      });
+    });
+  };
+
+  const renderWeights = () => {
+    if (!weightListEl) return;
+    const activeList = PREF_SECTORS.filter((s) => selectedSet.has(s.key));
+    const totalW = Math.max(
+      1,
+      activeList.reduce((acc, s) => acc + Math.max(1, Number(weights[s.key] || 3)), 0)
+    );
+    weightListEl.innerHTML = activeList
+      .map((s) => {
+        const w = Math.min(5, Math.max(1, Number(weights[s.key] || 3)));
+        const pct = Math.round((w / totalW) * 100);
+        const tierLabel = w >= 4 ? '重点推送' : w === 3 ? '常规占比' : '精简关注';
+        return `
+          <div class="ip-weight-row" data-ip-wrow="${escapeHtml(s.key)}">
+            <div class="ip-weight-top">
+              <span class="ip-weight-name"><span class="ip-leg-dot" style="background:${s.color};"></span>${escapeHtml(s.name)}</span>
+              <span class="ip-weight-right">
+                <span class="ip-pct-txt">${pct}%</span>
+                <span class="ip-tier-pill ${w >= 4 ? 'is-high' : ''}">${tierLabel}</span>
+              </span>
+            </div>
+            <input type="range" class="ip-range" min="1" max="5" step="1" value="${w}" data-ip-range="${escapeHtml(s.key)}" />
+          </div>`;
+      })
+      .join('');
+
+    weightListEl.querySelectorAll('[data-ip-range]').forEach((slider) => {
+      slider.addEventListener('input', () => {
+        const key = slider.getAttribute('data-ip-range');
+        if (!key) return;
+        weights[key] = Number(slider.value || 3);
+        isDirty = true;
+        renderAllocation();
+        syncFooterUi();
+        const curActive = PREF_SECTORS.filter((x) => selectedSet.has(x.key));
+        const curTotal = Math.max(1, curActive.reduce((acc, x) => acc + Math.max(1, Number(weights[x.key] || 3)), 0));
+        curActive.forEach((sec) => {
+          const row = weightListEl.querySelector(`[data-ip-wrow="${sec.key}"]`);
+          if (!row) return;
+          const v = Math.min(5, Math.max(1, Number(weights[sec.key] || 3)));
+          const pct = Math.round((v / curTotal) * 100);
+          const pctEl = row.querySelector('.ip-pct-txt');
+          const tierEl = row.querySelector('.ip-tier-pill');
+          if (pctEl) pctEl.textContent = `${pct}%`;
+          if (tierEl) {
+            tierEl.textContent = v >= 4 ? '重点推送' : v === 3 ? '常规占比' : '精简关注';
+            tierEl.classList.toggle('is-high', v >= 4);
+          }
+        });
+      });
+    });
+  };
+
+  const renderAll = () => {
+    renderAllocation();
+    renderGrid();
+    renderWeights();
+    syncFlagsUi();
+    syncFooterUi();
+  };
+
+  flagVerBtn?.addEventListener('click', () => {
+    flags.verifiedFirst = !flags.verifiedFirst;
+    isDirty = true;
+    syncFlagsUi();
+    syncFooterUi();
+  });
+
+  flagMuteBtn?.addEventListener('click', () => {
+    flags.muteUnfollowedAlerts = !flags.muteUnfollowedAlerts;
+    isDirty = true;
+    syncFlagsUi();
+    syncFooterUi();
+  });
+
+  root.querySelector('#ipResetBtn')?.addEventListener('click', () => {
+    selectedSet = new Set(DEFAULT_SELECTED);
+    weights = { ...DEFAULT_WEIGHTS };
+    flags = { verifiedFirst: true, muteUnfollowedAlerts: false };
+    isDirty = true;
+    renderAll();
+    ctx.toast('已恢复默认推荐配比，请点击保存');
+  });
+
+  saveBtnEl?.addEventListener('click', () => {
+    const orderedTopics = PREF_SECTORS.filter((s) => selectedSet.has(s.key)).map((s) => s.key);
+    const res = saveIndustryPrefs({
+      topics: orderedTopics,
+      industryWeights: weights,
+      prefFlags: flags
+    });
+    if (!res.ok) {
+      ctx.toast(res.message);
+      return;
+    }
+    isDirty = false;
+    syncFooterUi();
+    ctx.toast('行业偏好已保存并同步到信息流');
+  });
+
+  renderAll();
+}
+
+function bindSearchCampaign(root, ctx) {
+  root.querySelector('#scBackBtn')?.addEventListener('click', () => ctx.goBack());
+
+  const claimBtn = root.querySelector('#scClaimBtn');
+  const balanceHint = root.querySelector('#scBalanceHint');
+  const featuredEl = root.querySelector('#scFeaturedList');
+
+  const syncCampaignUi = () => {
+    const u = getState().user || {};
+    const claimed = Boolean(u.campaignClaimed);
+    if (claimBtn) {
+      claimBtn.textContent = claimed ? '已领取 ✓' : '一键领取';
+      claimBtn.classList.toggle('is-claimed', claimed);
+    }
+    if (balanceHint) {
+      balanceHint.textContent = `${u.credits ?? 6} 份`;
+    }
+  };
+
+  claimBtn?.addEventListener('click', () => {
+    const res = claimSearchCampaignReward();
+    ctx.toast(res.message);
+    syncCampaignUi();
+  });
+
+  root.querySelectorAll('[data-sc-go]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-sc-go');
+      if (target === 'morning') ctx.navigate('morning-brief', { focus: 'player' });
+      else if (target === 'vane') ctx.navigate('vane-history');
+      else if (target === 'topics') ctx.navigate('topic-hub');
+    });
+  });
+
+  if (featuredEl) {
+    const ids = ['intel-pboc-liquidity', 'intel-nvda-next'];
+    const reports = ids.map((id) => getReportById(id)).filter(Boolean);
+    const list = reports.length ? reports : (getState().intelItems || []).slice(0, 2);
+    featuredEl.innerHTML = list
+      .map(
+        (r) => `
+        <button type="button" class="sc-feat-card" data-sc-report="${escapeHtml(r.id)}">
+          <img class="sc-feat-thumb" src="${escapeHtml(r.thumb || 'assets/extracted/img_eeadb9f6b4e0.jpg')}" alt="${escapeHtml(r.title)}" />
+          <div class="sc-feat-info">
+            <div class="sc-feat-title">${escapeHtml(r.title)}</div>
+            <div class="sc-feat-meta">${escapeHtml(r.source || '咕哒智库')} · ${escapeHtml(r.timeLabel || '今日更新')}</div>
+          </div>
+        </button>`
+      )
+      .join('');
+
+    featuredEl.querySelectorAll('[data-sc-report]').forEach((card) => {
+      card.addEventListener('click', () => {
+        ctx.navigate('report-detail', { id: card.getAttribute('data-sc-report') });
+      });
+    });
+  }
+
+  syncCampaignUi();
+}
+
+function bindTrendBoard(root, ctx) {
+  root.querySelector('#tbBackBtn')?.addEventListener('click', () => ctx.goBack());
+
+  const HOT_ITEMS = [
+    { rank: 1, title: '央行最新流动性工具落地解读', desc: '十余家券商固收团队深度拆解', heat: '612w', pct: 98, badge: '爆', thumb: 'assets/extracted/img_bf8fd8bd73b2.jpg', reportId: 'intel-pboc-liquidity' },
+    { rank: 2, title: '欧洲新能源车关税新政落地', desc: '头部车企本地化建厂进度追踪', heat: '538w', pct: 88, badge: '专题', thumb: 'assets/extracted/img_199a2b3fe678.jpg', reportId: 'intel-eu-ev' },
+    { rank: 3, title: '三季度消费龙头渠道库存调研', desc: '白酒与家电终端动销一手数据', heat: '476w', pct: 79, badge: '热', thumb: 'assets/extracted/img_4ea18a7dacb3.jpg', reportId: 'intel-foreign-flow' },
+    { rank: 4, title: '商业航天低轨卫星组网提速', tag: '硬科技', heat: '420w', kw: '商业航天' },
+    { rank: 5, title: '创新药海外授权首付款创新高', tag: '生物医药', heat: '387w', kw: '创新药' },
+    { rank: 6, title: '人形机器人灵巧手降本方案', tag: '具身智能', heat: '295w', kw: '机器人' },
+    { rank: 7, title: '国内电网特高压招标规模超预期', tag: '新基建', heat: '218w', kw: '特高压' },
+    { rank: 8, title: '东南亚跨境电商税改正式实施', tag: '新', tagHot: true, heat: '164w', kw: '跨境电商' },
+    { rank: 9, title: 'CoWoS-L 封装产能排期更新', tag: '半导体', heat: '129w', reportId: 'intel-cowos-hbm' },
+    { rank: 10, title: '北美云厂液冷招标指引上修', tag: 'AI 算力', heat: '98w', reportId: 'intel-nvda-next' }
+  ];
+
+  const IND_ITEMS = [
+    { rank: 1, sector: 'AI 算力', title: '北美云厂液冷机柜招标提速', desc: 'GB300 单卡功耗突破带动液冷翻倍', heat: '584w', pct: 96, badge: '↗', thumb: 'assets/extracted/img_eeadb9f6b4e0.jpg', reportId: 'intel-nvda-next' },
+    { rank: 2, sector: '半导体', title: '台积电 CoWoS 先进封装追踪', desc: 'HBM4 堆叠良率与设备交付周期', heat: '510w', pct: 86, badge: '赛道', thumb: 'assets/media/chip-photo.jpg', reportId: 'intel-cowos-hbm' },
+    { rank: 3, sector: '宏观消费', title: '外资基金加仓特高压红利龙头', desc: '电网出海订单能见度延至 2027', heat: '442w', pct: 76, badge: '热', thumb: 'assets/extracted/img_d4c2b9735901.jpg', reportId: 'intel-foreign-flow' },
+    { rank: 4, sector: '新能源', title: '特高压设备出海订单排期', tag: '新能源', heat: '368w', kw: '特高压设备出海' },
+    { rank: 5, sector: '宏观消费', title: '银发经济消费趋势与商超动销', tag: '消费', heat: '294w', kw: '银发经济消费趋势' },
+    { rank: 6, sector: '宏观消费', title: '2027 宏观利率与流动性展望', tag: '宏观', heat: '238w', reportId: 'intel-pboc-liquidity' },
+    { rank: 7, sector: '新能源', title: '汽车智能化高阶智驾渗透率', tag: '新能源', heat: '156w', reportId: 'intel-eu-ev' },
+    { rank: 8, sector: '宏观消费', title: '医疗器械集采出清与出海增量', tag: '新', heat: '112w', kw: '医疗器械集采出清' },
+    { rank: 9, sector: 'AI 算力', title: '新一代多模态模型推理降本', tag: 'AI 算力', heat: '94w', reportId: 'intel-claude-next' },
+    { rank: 10, sector: '半导体', title: 'HBM4 混合键合设备交付周期', tag: '半导体', heat: '86w', kw: 'HBM4' }
+  ];
+
+  const SECTORS = ['全部', 'AI 算力', '半导体', '新能源', '宏观消费'];
+  let activeTab = ctx.route.params.tab === 'industry' ? 'industry' : 'hot';
+  let activeSector = '全部';
+
+  const segBtns = root.querySelectorAll('[data-tb-tab]');
+  const liveTxtEl = root.querySelector('#tbLiveTxt');
+  const sectorFilterEl = root.querySelector('#tbSectorFilter');
+  const top3El = root.querySelector('#tbTop3');
+  const restEl = root.querySelector('#tbRestList');
+
+  const navigateItem = (item) => {
+    if (item.reportId) {
+      ctx.navigate('report-detail', { id: item.reportId });
+      return;
+    }
+    if (item.kw) {
+      addSearchHistory(item.kw);
+      ctx.navigate('search-results', { q: item.kw });
+    }
+  };
+
+  const renderBoard = () => {
+    root.setAttribute('data-tb-mode', activeTab);
+    segBtns.forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-tb-tab') === activeTab);
+    });
+    if (liveTxtEl) {
+      liveTxtEl.textContent = activeTab === 'industry' ? '六大重点赛道景气度排行 · 实时更新' : '全站综合热度追踪 · 刚刚更新';
+    }
+
+    if (sectorFilterEl) {
+      if (activeTab === 'industry') {
+        sectorFilterEl.style.display = 'flex';
+        sectorFilterEl.innerHTML = SECTORS.map(
+          (sec) => `<button type="button" class="tb-sec-pill ${activeSector === sec ? 'is-active' : ''}" data-tb-sec="${sec}">${sec}</button>`
+        ).join('');
+        sectorFilterEl.querySelectorAll('[data-tb-sec]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeSector = btn.getAttribute('data-tb-sec') || '全部';
+            renderBoard();
+          });
+        });
+      } else {
+        sectorFilterEl.style.display = 'none';
+      }
+    }
+
+    const sourceList = activeTab === 'industry' ? IND_ITEMS : HOT_ITEMS;
+    const filtered =
+      activeTab === 'industry' && activeSector !== '全部'
+        ? sourceList.filter((it) => it.sector === activeSector)
+        : sourceList;
+
+    const topItems = filtered.slice(0, 3);
+    const restItems = filtered.slice(3);
+
+    if (top3El) {
+      top3El.innerHTML = topItems
+        .map((it, idx) => {
+          const rankNo = idx + 1;
+          const rankClass = activeTab === 'industry' ? `ind-${rankNo}` : `hot-${rankNo}`;
+          const pct = it.pct || Math.max(48, 86 - idx * 14);
+          const thumb = it.thumb || 'assets/extracted/img_eeadb9f6b4e0.jpg';
+          return `
+            <button type="button" class="tb-top-card" data-tb-idx="${idx}">
+              <div class="tb-top-left">
+                <div class="tb-top-head">
+                  <span class="tb-rank-tag ${rankClass}">${it.rank}</span>
+                  <span class="tb-top-title">${escapeHtml(it.title)}</span>
+                </div>
+                <div class="tb-top-desc">${escapeHtml(it.desc || (it.tag ? `${it.tag}热门追踪` : '多方信源交叉跟踪中'))}</div>
+                <div class="tb-heat-row">
+                  <div class="tb-heat-bar"><div class="tb-heat-fill" style="width:${pct}%"></div></div>
+                  <span class="tb-heat-txt">${escapeHtml(it.heat)}热度</span>
+                  ${it.badge || it.tag ? `<span class="tb-top-badge">${escapeHtml(it.badge || it.tag)}</span>` : ''}
+                </div>
+              </div>
+              <img class="tb-top-thumb" src="${escapeHtml(thumb)}" alt="${escapeHtml(it.title)}" />
+            </button>`;
+        })
+        .join('');
+
+      top3El.querySelectorAll('[data-tb-idx]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const idx = Number(card.getAttribute('data-tb-idx'));
+          if (topItems[idx]) navigateItem(topItems[idx]);
+        });
+      });
+    }
+
+    if (restEl) {
+      if (!restItems.length) {
+        restEl.style.display = 'none';
+      } else {
+        restEl.style.display = 'block';
+        restEl.innerHTML = restItems
+          .map(
+            (it, idx) => `
+            <div class="tb-rest-row" data-tb-rest="${idx}">
+              <div class="tb-rest-left">
+                <span class="tb-rest-num">${it.rank}</span>
+                <span class="tb-rest-title">${escapeHtml(it.title)}</span>
+                ${it.tag ? `<span class="tb-rest-tag ${it.tagHot ? 'is-hot' : ''}">${escapeHtml(it.tag)}</span>` : ''}
+              </div>
+              <span class="tb-rest-right">${escapeHtml(it.heat)}</span>
+            </div>`
+          )
+          .join('');
+
+        restEl.querySelectorAll('[data-tb-rest]').forEach((row) => {
+          row.addEventListener('click', () => {
+            const idx = Number(row.getAttribute('data-tb-rest'));
+            if (restItems[idx]) navigateItem(restItems[idx]);
+          });
+        });
+      }
+    }
+  };
+
+  segBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.getAttribute('data-tb-tab') || 'hot';
+      activeSector = '全部';
+      renderBoard();
+    });
+  });
+
+  root.querySelector('#tbRefreshBtn')?.addEventListener('click', () => {
+    renderBoard();
+    ctx.toast(`已刷新${activeTab === 'industry' ? '行业热榜' : '今日热搜'}实时热度`);
+  });
+
+  root.querySelector('#tbGoRadarBtn')?.addEventListener('click', () => {
+    ctx.navigate('industry-radar');
+  });
+
+  renderBoard();
 }
 
 function openLegalAgreementSheet(ctx, docType = 'user') {
@@ -4583,6 +6802,30 @@ export function bindPageInteractions(effectivePageId, rootEl, ctx) {
       break;
     case 'about-guda':
       bindAboutGuda(rootEl, ctx);
+      break;
+    case 'industry-radar':
+      bindIndustryRadar(rootEl, ctx);
+      break;
+    case 'edit-profile':
+      bindEditProfile(rootEl, ctx);
+      break;
+    case 'topic-hub':
+      bindTopicHub(rootEl, ctx);
+      break;
+    case 'weekly-report':
+      bindWeeklyReport(rootEl, ctx);
+      break;
+    case 'report-quota':
+      bindReportQuota(rootEl, ctx);
+      break;
+    case 'industry-prefs':
+      bindIndustryPrefs(rootEl, ctx);
+      break;
+    case 'search-campaign':
+      bindSearchCampaign(rootEl, ctx);
+      break;
+    case 'trend-board':
+      bindTrendBoard(rootEl, ctx);
       break;
     case 'search-input':
       bindSearchInput(rootEl, ctx);

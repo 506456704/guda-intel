@@ -13,7 +13,7 @@
 | :--- | :--- | :--- |
 | **Web 在线体验** | 移动端直铺全屏沉浸体验，桌面端自动呈居中手机预览壳 | https://506456704.github.io/guda-intel/ |
 | **Android 下载落地页** | 含特性介绍、安装指引与版本号自检的移动友好下载页 | https://506456704.github.io/guda-intel/download.html |
-| **Android APK 直链（v1.0.0）** | Capacitor 7 编译并经 `apksigner` 校验的正式签名包（约 54.4 MB） | https://github.com/506456704/guda-intel/releases/download/v1.0.0/guda-intel-v1.0.0.apk |
+| **Android APK 直链（v1.1.0）** | Capacitor 7 编译并经 `apksigner` 校验的正式签名包（约 55.2 MB） | https://github.com/506456704/guda-intel/releases/download/v1.1.0/guda-intel-v1.1.0.apk |
 
 ---
 
