@@ -1013,6 +1013,61 @@ ${SHARED_SUBPAGE_CSS('.page-canvas[data-page="my-notes"]')}
   gap: 10px;
   box-shadow: 0 4px 14px rgba(17, 24, 39, 0.04);
 }
+.page-canvas[data-page="my-notes"] .nt-rep-picker {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #D9EFE2;
+  background: #F6FBF8;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker:active {
+  transform: scale(0.99);
+  border-color: #11C75D;
+  background: #ECFDF5;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker-cat {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #E2F8EC;
+  color: #059669;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker-change {
+  font-size: 11px;
+  font-weight: 700;
+  color: #059669;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.page-canvas[data-page="my-notes"] .nt-rep-picker-meta {
+  font-size: 11px;
+  color: #6B7280;
+}
 `;
 
 /* ------------------------------------------------------------------ */
@@ -1527,7 +1582,8 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
           </div>
           <div>
             <div class="field-lbl"><span>关联研报</span></div>
-            <select class="field-select" id="noteReportSelect"></select>
+            <input type="hidden" id="noteReportSelect" value="" />
+            <button type="button" class="nt-rep-picker" id="noteReportPicker" aria-label="选择关联研报"></button>
           </div>
           <div>
             <div class="field-lbl"><span>原文关键句摘录（选填）</span></div>

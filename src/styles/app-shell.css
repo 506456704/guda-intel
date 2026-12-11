@@ -819,23 +819,6 @@ html .page-canvas[data-page="reminder-settings"] .toggle::after {
   color: transparent;
 }
 
-.ob-prev-btn {
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(17, 199, 93, 0.18);
-  font-size: 11px;
-  font-weight: 700;
-  color: #4b5563;
-  cursor: pointer;
-}
-
-.ob-top-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 /* ------------------------------------------------------------------ */
 /* 轻量 Toast 与模态抽屉                                                */
 /* ------------------------------------------------------------------ */
@@ -1188,4 +1171,488 @@ html .page-canvas[data-page="reminder-settings"] .toggle::after {
   padding: 12px;
   border-radius: 12px;
   border: 1px solid #edf0f2;
+}
+
+/* ------------------------------------------------------------------ */
+/* 自研研报选择面板（替代原生 select）                                  */
+/* ------------------------------------------------------------------ */
+
+.guda-rep-search {
+  width: 100%;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid #dce6e1;
+  background: #f6f9f7;
+  padding: 0 14px;
+  font-size: 12.5px;
+  color: #151917;
+  font-family: inherit;
+  outline: none;
+}
+
+.guda-rep-search:focus {
+  border-color: #11c75d;
+  background: #ffffff;
+}
+
+.guda-rep-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.guda-rep-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.guda-rep-cat {
+  border: 1px solid #e5ece8;
+  background: #f6f8f7;
+  color: #4b5563;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.guda-rep-cat.is-active {
+  background: linear-gradient(135deg, #22da70 0%, #11c75d 100%);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.guda-rep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.guda-rep-opt {
+  width: 100%;
+  text-align: left;
+  border: 1px solid #e7eeea;
+  border-radius: 13px;
+  background: #ffffff;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.guda-rep-opt.is-selected {
+  background: #f0fdf7;
+  border-color: #11c75d;
+}
+
+.guda-rep-opt-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guda-rep-opt-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guda-rep-opt-tag {
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.guda-rep-opt-meta {
+  font-size: 10.5px;
+  color: #7c8782;
+}
+
+.guda-rep-opt-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #111827;
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.guda-rep-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.guda-rep-opt.is-selected .guda-rep-check {
+  border-color: #11c75d;
+  background: #11c75d;
+}
+
+.guda-rep-empty {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #7c8782;
+}
+
+/* ------------------------------------------------------------------ */
+/* 引导页左右滑动切页动画与手势提示                                     */
+/* ------------------------------------------------------------------ */
+
+@keyframes obSlideInNext {
+  from {
+    opacity: 0.72;
+    transform: translateX(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes obSlideInPrev {
+  from {
+    opacity: 0.72;
+    transform: translateX(-26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+html .page-canvas[data-page^="onboarding-"] {
+  touch-action: pan-y;
+}
+
+.page-canvas.ob-slide-next {
+  animation: obSlideInNext 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.page-canvas.ob-slide-prev {
+  animation: obSlideInPrev 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ob-pager-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.ob-swipe-hint {
+  font-size: 10.5px;
+  color: #7b9486;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 全站横滑区补全：我的金刚区 / 搜索双榜 / 收藏夹与顶栏 / 搜索结果 Tab  */
+/* ------------------------------------------------------------------ */
+
+html .page-canvas[data-page="profile"] .kk-scroll {
+  overflow-x: auto !important;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 11px 2px 0;
+}
+
+html .page-canvas[data-page="profile"] .kk-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+html .page-canvas[data-page="profile"] .kk-item {
+  scroll-snap-align: start;
+  cursor: pointer;
+}
+
+html .page-canvas[data-page="profile"] .scrollbar-track {
+  position: relative;
+  overflow: hidden;
+}
+
+html .page-canvas[data-page="profile"] .scrollbar-thumb {
+  width: 44%;
+  will-change: transform;
+  transition: transform 0.06s linear;
+}
+
+
+html .page-canvas[data-page="search"] .board-carousel {
+  overflow-x: auto !important;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 14px 4px 0;
+}
+
+html .page-canvas[data-page="search"] .board-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+html .page-canvas[data-page="search"] .board-card-orange,
+html .page-canvas[data-page="search"] .board-card-green {
+  width: 274px !important;
+  flex-shrink: 0;
+  scroll-snap-align: start;
+  position: relative;
+  overflow: hidden;
+}
+
+html .page-canvas[data-page="search"] .board-card-green {
+  background: radial-gradient(circle at 82% 8%, rgba(17, 199, 93, 0.16) 0%, rgba(17, 199, 93, 0) 48%), linear-gradient(180deg, #ddf8e9 0%, #effcf5 24%, #ffffff 58%);
+  border: 1px solid #d0f0df;
+}
+
+.board-watermark-green .board-watermark-text {
+  color: #0ea84d;
+  font-size: 23px;
+}
+
+.art-title-hot .green-part {
+  background: linear-gradient(135deg, #1ad36b 0%, #0b9645 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-left: 1px;
+  padding-right: 3px;
+}
+
+.rank-g1 {
+  background: #0ea84d;
+}
+
+.rank-g2 {
+  background: #1fc764;
+}
+
+.rank-g3 {
+  background: #48d580;
+}
+
+.trend-green {
+  font-size: 11px;
+  color: #0ea84d;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.board-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.board-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: #dde3e7;
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.board-dot.is-orange {
+  width: 18px;
+  background: linear-gradient(90deg, #ff881b, #ff5b22);
+}
+
+.board-dot.is-green {
+  width: 18px;
+  background: linear-gradient(90deg, #22da70, #0ea84d);
+}
+
+html .page-canvas[data-page="collections"] .col-tabs {
+  overflow-x: auto !important;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 14px;
+}
+
+html .page-canvas[data-page="collections"] .col-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+html .page-canvas[data-page="collections"] .folders-track {
+  overflow-x: auto !important;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 14px 4px 0;
+}
+
+html .page-canvas[data-page="collections"] .folders-track::-webkit-scrollbar {
+  display: none;
+}
+
+html .page-canvas[data-page="collections"] .folder-card {
+  scroll-snap-align: start;
+}
+
+.folder-rose .folder-ear-tag {
+  background: linear-gradient(135deg, #f43f5e 0%, #ec4899 100%);
+}
+.folder-rose .folder-grad-overlay {
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.12) 0%, rgba(190, 24, 93, 0.54) 100%);
+}
+.folder-rose {
+  border-bottom: 2.5px solid #ec4899;
+}
+
+.folder-indigo .folder-ear-tag {
+  background: linear-gradient(135deg, #6366f1 0%, #3b82f6 100%);
+}
+.folder-indigo .folder-grad-overlay {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.12) 0%, rgba(67, 56, 202, 0.54) 100%);
+}
+.folder-indigo {
+  border-bottom: 2.5px solid #6366f1;
+}
+
+.folder-emerald .folder-ear-tag {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+.folder-emerald .folder-grad-overlay {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.12) 0%, rgba(4, 120, 87, 0.54) 100%);
+}
+.folder-emerald {
+  border-bottom: 2.5px solid #10b981;
+}
+
+.folder-card-add {
+  width: 116px !important;
+  border: 1.5px dashed #bfead2;
+  background: linear-gradient(180deg, #f4fcf8 0%, #ffffff 100%) !important;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 14px 10px;
+  color: #059669;
+  cursor: pointer;
+}
+
+.folder-card-add-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #e1f8eb;
+  color: #059669;
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-card-add-text {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #065f46;
+}
+
+html .page-canvas[data-page="search-results"] .primary-tabs {
+  overflow-x: auto !important;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  justify-content: flex-start !important;
+  padding-right: 18px;
+}
+
+html .page-canvas[data-page="search-results"] .primary-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+html .page-canvas[data-page="search-results"] .primary-tab {
+  flex-shrink: 0;
+}
+
+html .page-canvas[data-page="morning-brief"] .streak-pill {
+  display: none !important;
+}
+
+html .page-canvas[data-page="morning-brief"] .player-top {
+  align-items: center;
+  gap: 11px;
+}
+
+html .page-canvas[data-page="morning-brief"] .cover-wrap {
+  width: 54px;
+  height: 54px;
+  border-radius: 13px;
+  padding: 0;
+  background: #edf7f1;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+}
+
+html .page-canvas[data-page="morning-brief"] .cover-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 12px;
+  transition: opacity 0.2s ease;
+}
+
+html .page-canvas[data-page="morning-brief"] .player-title {
+  font-size: 13.5px;
+  line-height: 1.35;
+  font-weight: 800;
+  color: #111827;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+html .page-canvas[data-page="morning-brief"] .player-sub {
+  font-size: 11px;
+  color: #8A949E !important;
+  font-weight: 500;
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html .page-canvas[data-page="collections"] .col-mascot-peek,
+html .page-canvas[data-page="empty-favorites"] .col-mascot-peek {
+  display: none !important;
 }

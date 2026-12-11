@@ -450,27 +450,141 @@ function bindSearchDiscover(root, ctx) {
   root.querySelector('.banner-slot')?.addEventListener('click', () => ctx.navigate('morning-brief'));
 
   const rankMap = ['intel-pboc-liquidity', 'intel-eu-ev', 'intel-foreign-flow', 'intel-nvda-next', 'intel-claude-next'];
-  root.querySelectorAll('.top-rank-item, .plain-rank-item').forEach((row, idx) => {
+  root.querySelectorAll('.board-card-orange .top-rank-item, .board-card-orange .plain-rank-item').forEach((row, idx) => {
     row.addEventListener('click', () => {
       ctx.navigate('report-detail', { id: rankMap[idx % rankMap.length] });
     });
   });
 
-  root.querySelector('.board-more, .board-card-top .more-link')?.addEventListener('click', () => {
+  root.querySelector('.board-card-orange .board-more, .board-card-orange .board-card-top .more-link')?.addEventListener('click', () => {
     ctx.navigate('search-results', { q: '今日热搜' });
   });
 
-  root.querySelector('.board-card-green .board-card-top')?.addEventListener('click', () => {
-    ctx.navigate('search-results', { q: '行业热榜' });
-  });
+  const carousel = root.querySelector('.board-carousel');
+  const greenCard = root.querySelector('.board-card-green');
+  if (greenCard) {
+    greenCard.innerHTML = `
+      <div class="board-watermark board-watermark-green" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M4 17L9.5 11.5L13.5 15L20 7.5" stroke="#0EA84D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15.5 7.5H20V12" stroke="#0EA84D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="board-watermark-text">INDUSTRY</span>
+      </div>
+      <div class="board-card-top">
+        <span class="art-title-hot">
+          <span class="dark-part">行业</span><span class="green-part">热榜</span>
+          <svg class="art-title-swoosh" viewBox="0 0 68 7" fill="none">
+            <path d="M2 5.2C18 1.5 42 1.2 65 4.5" stroke="#11C75D" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.72"/>
+          </svg>
+        </span>
+        <span class="board-more" id="greenBoardMore">
+          <span>更多</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+            <path d="M4.2 2.5L7.8 6L4.2 9.5" stroke="#161B21" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+      </div>
+      <div class="top-rank-list">
+        <div class="top-rank-item" data-report-id="intel-nvda-next">
+          <div class="thumb-box">
+            <span class="rank-corner rank-g1">1</span>
+            <img src="assets/extracted/img_eeadb9f6b4e0.jpg" alt="北美云厂液冷招标" />
+          </div>
+          <div class="top-rank-info">
+            <div class="top-rank-title-row">
+              <span class="top-rank-title">北美云厂液冷机柜招标提速</span>
+            </div>
+            <div class="top-rank-desc">GB300 单卡功耗突破带动液冷翻倍</div>
+          </div>
+          <span class="trend-green">↗</span>
+        </div>
+        <div class="top-rank-item" data-report-id="intel-cowos-hbm">
+          <div class="thumb-box">
+            <span class="rank-corner rank-g2">2</span>
+            <img src="assets/extracted/img_82b2f0f2ce64.jpg" alt="先进封装追踪" />
+          </div>
+          <div class="top-rank-info">
+            <div class="top-rank-title-row">
+              <span class="top-rank-title">台积电 CoWoS 先进封装追踪</span>
+              <span class="chip-badge badge-green-soft">赛道</span>
+            </div>
+            <div class="top-rank-desc">HBM4 堆叠良率与设备交付周期</div>
+          </div>
+        </div>
+        <div class="top-rank-item" data-report-id="intel-foreign-flow">
+          <div class="thumb-box">
+            <span class="rank-corner rank-g3">3</span>
+            <img src="assets/extracted/img_d4c2b9735901.jpg" alt="特高压出海" />
+          </div>
+          <div class="top-rank-info">
+            <div class="top-rank-title-row">
+              <span class="top-rank-title">外资基金加仓特高压红利龙头</span>
+            </div>
+            <div class="top-rank-desc">电网出海订单能见度延至 2027</div>
+          </div>
+          <span class="trend-green">热</span>
+        </div>
+      </div>
+      <div class="plain-rank-list">
+        <div class="plain-rank-item" data-kw="特高压设备出海">
+          <div class="plain-rank-left"><span class="rank-num">4</span><span class="plain-rank-text">特高压设备出海</span></div>
+          <span class="plain-rank-heat">368w热度</span>
+        </div>
+        <div class="plain-rank-item" data-kw="银发经济消费趋势">
+          <div class="plain-rank-left"><span class="rank-num">5</span><span class="plain-rank-text">银发经济消费趋势</span></div>
+          <span class="plain-rank-heat">294w热度</span>
+        </div>
+        <div class="plain-rank-item" data-kw="2027 宏观策略展望">
+          <div class="plain-rank-left"><span class="rank-dot" style="background:#11C75D;"></span><span class="plain-rank-text">2027 宏观策略展望</span></div>
+          <span class="trend-green">↗</span>
+        </div>
+        <div class="plain-rank-item" data-kw="汽车智能化渗透率">
+          <div class="plain-rank-left"><span class="rank-num">7</span><span class="plain-rank-text">汽车智能化渗透率</span></div>
+          <span class="plain-rank-heat">156w热度</span>
+        </div>
+        <div class="plain-rank-item" data-kw="医疗器械集采出清">
+          <div class="plain-rank-left"><span class="rank-num">8</span><span class="plain-rank-text">医疗器械集采出清</span><span class="chip-badge badge-green">新</span></div>
+          <span class="plain-rank-heat">92w热度</span>
+        </div>
+      </div>`;
 
-  root.querySelectorAll('.board-card-green .peek-line').forEach((line) => {
-    line.addEventListener('click', () => {
-      const kw = line.textContent.trim();
-      addSearchHistory(kw);
-      ctx.navigate('search-results', { q: kw });
+    greenCard.querySelector('.board-card-top')?.addEventListener('click', () => {
+      ctx.navigate('search-results', { q: '行业热榜' });
     });
-  });
+    greenCard.querySelectorAll('.top-rank-item[data-report-id]').forEach((item) => {
+      item.addEventListener('click', () => {
+        ctx.navigate('report-detail', { id: item.getAttribute('data-report-id') });
+      });
+    });
+    greenCard.querySelectorAll('.plain-rank-item[data-kw]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const kw = row.getAttribute('data-kw') || '';
+        if (kw) addSearchHistory(kw);
+        ctx.navigate('search-results', { q: kw });
+      });
+    });
+  }
+
+  if (carousel && !carousel.parentElement?.querySelector('.board-dots')) {
+    const dotsRow = document.createElement('div');
+    dotsRow.className = 'board-dots';
+    dotsRow.innerHTML = `
+      <button type="button" class="board-dot is-orange" data-board-idx="0" aria-label="今日热搜"></button>
+      <button type="button" class="board-dot" data-board-idx="1" aria-label="行业热榜"></button>`;
+    carousel.after(dotsRow);
+
+    const dotBtns = dotsRow.querySelectorAll('.board-dot');
+    const syncBoardDots = () => {
+      const maxScroll = Math.max(1, carousel.scrollWidth - carousel.clientWidth);
+      const showGreen = carousel.scrollLeft > maxScroll * 0.4;
+      dotBtns[0]?.classList.toggle('is-orange', !showGreen);
+      dotBtns[1]?.classList.toggle('is-green', showGreen);
+    };
+    carousel.addEventListener('scroll', syncBoardDots, { passive: true });
+    dotBtns[0]?.addEventListener('click', () => carousel.scrollTo({ left: 0, behavior: 'smooth' }));
+    dotBtns[1]?.addEventListener('click', () => carousel.scrollTo({ left: carousel.scrollWidth - carousel.clientWidth, behavior: 'smooth' }));
+  }
 
   const miniCards = root.querySelectorAll('.mini-feature-card');
   miniCards[0]?.addEventListener('click', () => ctx.navigate('vip-pro'));
@@ -829,6 +943,7 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     el.addEventListener('click', () => {
       root.querySelectorAll('.primary-tab').forEach((t) => t.classList.remove('active'));
       el.classList.add('active');
+      el.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
       const tabLabel = el.textContent.trim();
       showVaneTabCard(tabLabel === '风向');
       if (tabLabel === '综合') {
@@ -927,6 +1042,7 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
 /* ------------------------------------------------------------------ */
 
 function bindCollections(root, ctx, isEmptyMode = false) {
+  root.querySelector('.col-mascot-peek')?.remove();
   const st = getState();
   const allFavs = getFavoriteItems('全部');
 
@@ -994,14 +1110,88 @@ function bindCollections(root, ctx, isEmptyMode = false) {
     return;
   }
 
-  const folderIds = ['ai-chip', 'ev-overseas', 'macro-finance'];
-  root.querySelectorAll('.folder-card').forEach((card, idx) => {
-    card.addEventListener('click', () => {
-      const f = st.folders[idx];
-      ctx.navigate('folder-detail', { id: (f && f.id) || folderIds[idx] || 'ai-chip' });
+  const renderFoldersTrack = () => {
+    const foldersTrack = root.querySelector('.folders-track');
+    const secMore = root.querySelector('.sec-more');
+    const folders = getState().folders || [];
+    if (secMore) secMore.textContent = `全部 ${folders.length} 个 ›`;
+    if (!foldersTrack) return;
+
+    const defaultCovers = [
+      'assets/extracted/img_eeadb9f6b4e0.jpg',
+      'assets/extracted/img_82b2f0f2ce64.jpg',
+      'assets/extracted/img_d4c2b9735901.jpg',
+      'assets/extracted/img_4ea18a7dacb3.jpg'
+    ];
+    const defaultThemes = ['folder-red', 'folder-orange', 'folder-blue', 'folder-rose', 'folder-indigo', 'folder-emerald'];
+    foldersTrack.innerHTML =
+      folders
+        .map((f, idx) => {
+          const theme = f.theme || defaultThemes[idx % defaultThemes.length];
+          const cover = f.cover || defaultCovers[idx % defaultCovers.length];
+          const count = getFolderItems(f.id).length;
+          return `
+            <div class="folder-card ${escapeHtml(theme)}" data-folder-id="${escapeHtml(f.id)}">
+              <div class="folder-cover-wrap">
+                <img class="folder-cover-img" src="${escapeHtml(cover)}" alt="${escapeHtml(f.name)}" />
+                <div class="folder-grad-overlay"></div>
+                <span class="folder-ear-tag">${escapeHtml(f.tag || '专题追踪')}</span>
+              </div>
+              <div class="folder-info">
+                <div class="folder-name">${escapeHtml(f.name)}</div>
+                <div class="folder-meta">${count} 条内容 · ${escapeHtml(f.updated || '今日更新')}</div>
+              </div>
+            </div>`;
+        })
+        .join('') +
+      `<button type="button" class="folder-card folder-card-add" id="colAddFolderTile">
+        <span class="folder-card-add-icon">+</span>
+        <span class="folder-card-add-text">新建专题夹</span>
+      </button>`;
+
+    foldersTrack.querySelectorAll('[data-folder-id]').forEach((card) => {
+      card.addEventListener('click', () => {
+        ctx.navigate('folder-detail', { id: card.getAttribute('data-folder-id') });
+      });
+    });
+    foldersTrack.querySelector('#colAddFolderTile')?.addEventListener('click', () => openCreateFolderSheet(ctx));
+  };
+  renderFoldersTrack();
+
+  root.querySelector('.sec-more')?.addEventListener('click', () => {
+    const folders = getState().folders || [];
+    ctx.openSheet({
+      title: `全部专题收藏夹 (${folders.length})`,
+      headerActionHtml: '<button type="button" class="guda-pill-btn" id="sheetNewFolderBtn">+ 新建</button>',
+      bodyHtml: `
+        <div class="guda-noti-list">
+          ${folders
+            .map(
+              (f) => `
+            <button type="button" class="guda-noti-item" data-go-folder="${escapeHtml(f.id)}">
+              <div class="guda-noti-top">
+                <span>${escapeHtml(f.name)}</span>
+                <span style="font-size:11px;color:#059669;flex-shrink:0;">${getFolderItems(f.id).length} 条 ›</span>
+              </div>
+              <div class="guda-noti-time">${escapeHtml(f.tag || '专题')} · ${escapeHtml(f.desc || '')}</div>
+            </button>`
+            )
+            .join('')}
+        </div>`,
+      onBind: (sheet) => {
+        sheet.querySelector('#sheetNewFolderBtn')?.addEventListener('click', () => {
+          ctx.closeSheet();
+          openCreateFolderSheet(ctx);
+        });
+        sheet.querySelectorAll('[data-go-folder]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            ctx.closeSheet();
+            ctx.navigate('folder-detail', { id: btn.getAttribute('data-go-folder') });
+          });
+        });
+      }
     });
   });
-  root.querySelector('.sec-more')?.addEventListener('click', () => ctx.navigate('folder-detail', { id: 'ai-chip' }));
 
   const togglePill = root.querySelector('.toggle-pill');
   const toggleSwitch = root.querySelector('.toggle-switch');
@@ -1145,13 +1335,43 @@ function bindProfile(root, ctx) {
 
   root.querySelector('.notice-bar')?.addEventListener('click', () => ctx.navigate('morning-brief'));
 
-  // 金刚位 5 项
+  // 金刚位 5 项 + 右侧补全 3 项共 8 项可横向滑动，并与底部绿色进度条联动
   const kkItems = root.querySelectorAll('.kk-item');
   kkItems[0]?.addEventListener('click', () => openHistorySheet(ctx));
   kkItems[1]?.addEventListener('click', () => ctx.navigate('vane-verify'));
   kkItems[2]?.addEventListener('click', () => ctx.navigate('source-manage'));
   kkItems[3]?.addEventListener('click', () => ctx.navigate('reminder-settings'));
   kkItems[4]?.addEventListener('click', () => openSettingsSheet(ctx));
+
+  const kkScroll = root.querySelector('.kk-scroll');
+  if (kkScroll && !kkScroll.dataset.extended) {
+    kkScroll.dataset.extended = '1';
+    const extraItems = [
+      { label: '研报笔记', route: 'my-notes', icon: 'assets/media/kk_notes.png' },
+      { label: '我的权益', route: 'my-perks', icon: 'assets/media/kk_perks.png' },
+      { label: '早八速递', route: 'morning-brief', icon: 'assets/media/kk_morning.png' }
+    ];
+    extraItems.forEach((ext) => {
+      const item = document.createElement('div');
+      item.className = 'kk-item';
+      item.innerHTML = `<img class="kk-icon-img" src="${ext.icon}" alt="${ext.label}" /><span class="kk-label">${ext.label}</span>`;
+      item.addEventListener('click', () => ctx.navigate(ext.route));
+      kkScroll.appendChild(item);
+    });
+  }
+
+  const kkTrack = root.querySelector('.scrollbar-track');
+  const kkThumb = root.querySelector('.scrollbar-thumb');
+  if (kkScroll && kkTrack && kkThumb) {
+    const syncKkBar = () => {
+      const maxScroll = Math.max(1, kkScroll.scrollWidth - kkScroll.clientWidth);
+      const ratio = Math.max(0, Math.min(1, kkScroll.scrollLeft / maxScroll));
+      const travel = Math.max(0, kkTrack.clientWidth - kkThumb.clientWidth);
+      kkThumb.style.transform = `translateX(${(ratio * travel).toFixed(1)}px)`;
+    };
+    kkScroll.addEventListener('scroll', syncKkBar, { passive: true });
+    requestAnimationFrame(syncKkBar);
+  }
 
   // 右上角 扫码 & 设置
   const topBtns = root.querySelectorAll('.icon-btn');
@@ -1388,13 +1608,7 @@ function bindMorningBrief(root, ctx) {
   const datePill = root.querySelector('.date-pill');
   datePill?.addEventListener('click', () => ctx.navigate('reminder-settings'));
 
-  const streakPill = root.querySelector('.streak-pill');
-  if (streakPill) {
-    streakPill.textContent = `早读 ${st.user.streakDays} 天`;
-    streakPill.addEventListener('click', () => {
-      ctx.toast(`已连续早读 ${getState().user.streakDays} 天，保持每日洞察习惯`);
-    });
-  }
+  root.querySelector('.streak-pill')?.remove();
 
   const playCircle = root.querySelector('.play-circle');
   const ctrlTxts = root.querySelectorAll('.player-controls .ctrl-txt');
@@ -1403,6 +1617,8 @@ function bindMorningBrief(root, ctx) {
   const progressTrack = root.querySelector('.progress-track');
   const progressFill = root.querySelector('.progress-fill');
   const timeSpans = root.querySelectorAll('.progress-times span');
+  const playerCoverImg = root.querySelector('.cover-wrap img');
+  const playerTitle = root.querySelector('.player-title');
   const playerSub = root.querySelector('.player-sub');
   const secTitle = root.querySelector('.sec-title');
   const briefList = root.querySelector('.brief-list');
@@ -1496,8 +1712,33 @@ function bindMorningBrief(root, ctx) {
     }
     if (activeBriefIdx >= items.length) activeBriefIdx = 0;
     const activeItem = items[activeBriefIdx];
-    if (playerSub && activeItem) {
-      playerSub.textContent = `${playing ? '正在播报' : '已就绪'}：0${activeBriefIdx + 1} ${activeItem.shortTitle || activeItem.title}`;
+    if (activeItem) {
+      const curNum = String(activeBriefIdx + 1).padStart(2, '0');
+      const curName = activeItem.shortTitle || activeItem.title || '';
+      if (playerCoverImg) {
+        const nextSrc = activeItem.thumb || 'assets/media/icon_morning_3d.png';
+        if (playerCoverImg.getAttribute('src') !== nextSrc) {
+          playerCoverImg.style.opacity = '0.35';
+          playerCoverImg.setAttribute('src', nextSrc);
+          requestAnimationFrame(() => {
+            playerCoverImg.style.opacity = '1';
+          });
+        }
+        playerCoverImg.alt = curName;
+      }
+      if (playerTitle) {
+        playerTitle.textContent = `${curNum} ${curName}`;
+      }
+      if (playerSub) {
+        if (items.length > 1) {
+          const nextIdx = (activeBriefIdx + 1) % items.length;
+          const nextItem = items[nextIdx];
+          const nextNum = String(nextIdx + 1).padStart(2, '0');
+          playerSub.textContent = `下一条：${nextNum} ${nextItem.shortTitle || nextItem.title || ''}`;
+        } else {
+          playerSub.textContent = '已是今日最后一条简报';
+        }
+      }
     }
 
     if (!briefList) return;
@@ -1524,6 +1765,10 @@ function bindMorningBrief(root, ctx) {
     briefList.querySelectorAll('.brief-card').forEach((card) => {
       const idx = Number(card.getAttribute('data-brief-idx'));
       const reportId = card.getAttribute('data-report-id');
+      card.querySelector('.foot-link')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ctx.navigate('report-detail', { id: reportId });
+      });
       card.querySelector('.brief-top')?.addEventListener('click', (e) => {
         e.stopPropagation();
         activeBriefIdx = idx;
@@ -1535,6 +1780,13 @@ function bindMorningBrief(root, ctx) {
         renderBriefList();
       });
       card.addEventListener('click', () => {
+        if (idx !== activeBriefIdx) {
+          activeBriefIdx = idx;
+          elapsedSec = 0;
+          syncProgressUi();
+          renderBriefList();
+          return;
+        }
         ctx.navigate('report-detail', { id: reportId });
       });
     });
@@ -2689,45 +2941,62 @@ function bindReminderSettings(root, ctx) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 13. 新手引导 1/2/3（补全上一步与圆点跳转，保留第 2 步严格实时计数）   */
+/* 13. 新手引导 1/2/3（去掉左上角上一步按钮，改用跟手左右滑动 + 轻提示）    */
 /* ------------------------------------------------------------------ */
 
 function bindOnboarding(root, ctx, step) {
   const checkSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
 
+  const incomingAnim = window.__gudaObAnim;
+  if (incomingAnim) {
+    window.__gudaObAnim = '';
+    const animCls = incomingAnim === 'prev' ? 'ob-slide-prev' : 'ob-slide-next';
+    root.classList.add(animCls);
+    root.addEventListener('animationend', () => root.classList.remove(animCls), { once: true });
+  }
+
   const setupTopAndDots = () => {
     const topBar = root.querySelector('.top-bar');
-    if (topBar && step > 1 && !topBar.querySelector('.ob-prev-btn')) {
-      const stepTag = topBar.querySelector('.step-tag');
-      const leftWrap = document.createElement('div');
-      leftWrap.className = 'ob-top-left';
-      const prevBtn = document.createElement('button');
-      prevBtn.type = 'button';
-      prevBtn.className = 'ob-prev-btn';
-      prevBtn.textContent = '‹ 上一步';
-      prevBtn.addEventListener('click', () => ctx.navigate(step === 3 ? 'onboarding-02' : 'onboarding-01'));
-      if (stepTag) {
-        stepTag.before(leftWrap);
-        leftWrap.append(prevBtn, stepTag);
-      }
-      if (step === 3 && !topBar.querySelector('.skip-btn')) {
-        const skip = document.createElement('span');
-        skip.className = 'skip-btn';
-        skip.style.cssText = 'padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.72);font-size:11px;font-weight:700;color:#4B5563;cursor:pointer;';
-        skip.textContent = '跳过 >';
-        skip.addEventListener('click', () => ctx.navigate('home'));
-        topBar.appendChild(skip);
-      }
+    if (topBar && step === 3 && !topBar.querySelector('.skip-btn')) {
+      const skip = document.createElement('span');
+      skip.className = 'skip-btn';
+      skip.style.cssText = 'padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.72);font-size:11px;font-weight:700;color:#4B5563;cursor:pointer;';
+      skip.textContent = '跳过 >';
+      skip.addEventListener('click', () => ctx.navigate('home'));
+      topBar.appendChild(skip);
     }
+
     const routes = ['onboarding-01', 'onboarding-02', 'onboarding-03'];
-    root.querySelectorAll('.pager-dots .dot').forEach((dot, idx) => {
+    const dotsEl = root.querySelector('.pager-dots');
+    dotsEl?.querySelectorAll('.dot').forEach((dot, idx) => {
       dot.addEventListener('click', () => {
-        if (routes[idx]) ctx.navigate(routes[idx]);
+        if (!routes[idx] || idx + 1 === step) return;
+        window.__gudaObAnim = idx + 1 < step ? 'prev' : 'next';
+        ctx.navigate(routes[idx]);
       });
     });
+
+    if (dotsEl && !dotsEl.parentElement?.classList.contains('ob-pager-group')) {
+      const group = document.createElement('div');
+      group.className = 'ob-pager-group';
+      dotsEl.before(group);
+      const hint = document.createElement('div');
+      hint.className = 'ob-swipe-hint';
+      hint.textContent = step === 1 ? '左滑或点击下方进入下一步' : step === 2 ? '右滑返回上一步 · 左滑进入下一步' : '右滑可返回上一步';
+      group.append(dotsEl, hint);
+    }
   };
 
   setupTopAndDots();
+
+  let didSwipeAt = 0;
+  const goPrevStep = () => {
+    if (step <= 1) return false;
+    window.__gudaObAnim = 'prev';
+    ctx.navigate(step === 3 ? 'onboarding-02' : 'onboarding-01');
+    return true;
+  };
+  let tryGoNextStep = () => false;
 
   if (step === 1) {
     root.querySelector('.skip-btn')?.addEventListener('click', () => ctx.navigate('home'));
@@ -2744,6 +3013,7 @@ function bindOnboarding(root, ctx, step) {
     }
     roleCards.forEach((card) => {
       card.addEventListener('click', () => {
+        if (Date.now() - didSwipeAt < 260) return;
         roleCards.forEach((c) => {
           c.classList.remove('active');
           const chk = c.querySelector('.role-check');
@@ -2756,7 +3026,12 @@ function bindOnboarding(root, ctx, step) {
         if (role) updateUserProfile({ role });
       });
     });
-    root.querySelector('.btn-next')?.addEventListener('click', () => ctx.navigate('onboarding-02'));
+    tryGoNextStep = () => {
+      window.__gudaObAnim = 'next';
+      ctx.navigate('onboarding-02');
+      return true;
+    };
+    root.querySelector('.btn-next')?.addEventListener('click', tryGoNextStep);
   } else if (step === 2) {
     root.querySelector('.skip-btn')?.addEventListener('click', () => ctx.navigate('home'));
     const countEl = root.querySelector('#selCount');
@@ -2798,26 +3073,117 @@ function bindOnboarding(root, ctx, step) {
 
     topicCards.forEach((card) => {
       card.addEventListener('click', () => {
+        if (Date.now() - didSwipeAt < 260) return;
         card.classList.toggle('selected');
         const chk = card.querySelector('.topic-check');
         if (chk) chk.innerHTML = card.classList.contains('selected') ? checkSvg : '';
         syncTopics(true);
       });
     });
-    root.querySelector('.btn-next')?.addEventListener('click', () => {
+    tryGoNextStep = () => {
       const selected = syncTopics(false);
       if (!selected.length) {
         ctx.toast('请至少选择 1 个感兴趣的话题');
-        return;
+        return false;
       }
+      window.__gudaObAnim = 'next';
       ctx.navigate('onboarding-03');
-    });
+      return true;
+    };
+    root.querySelector('.btn-next')?.addEventListener('click', tryGoNextStep);
   } else {
     root.querySelector('.btn-start')?.addEventListener('click', () => {
       ctx.toast('已为您定制专属情报流');
       ctx.navigate('home');
     });
   }
+
+  // 全屏跟手左右滑动（右滑回上一步，左滑进下一步）
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragLastX = 0;
+  let isTracking = false;
+  let isHorizontal = false;
+  let lastTouchAt = 0;
+
+  const beginSwipe = (x, y) => {
+    dragStartX = x;
+    dragStartY = y;
+    dragLastX = x;
+    isTracking = true;
+    isHorizontal = false;
+    root.style.transition = 'none';
+  };
+
+  const moveSwipe = (x, y) => {
+    if (!isTracking) return;
+    const dx = x - dragStartX;
+    const dy = y - dragStartY;
+    dragLastX = x;
+    if (!isHorizontal) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        isHorizontal = true;
+      } else if (Math.abs(dy) > 12) {
+        isTracking = false;
+        return;
+      } else {
+        return;
+      }
+    }
+    const clamped = Math.max(-44, Math.min(44, dx * 0.28));
+    root.style.transform = `translateX(${clamped.toFixed(1)}px)`;
+  };
+
+  const endSwipe = () => {
+    if (!isTracking) return;
+    const dx = dragLastX - dragStartX;
+    const wasHorizontal = isHorizontal;
+    isTracking = false;
+    isHorizontal = false;
+    root.style.transition = 'transform 0.18s ease';
+    root.style.transform = '';
+    if (!wasHorizontal && Math.abs(dx) < 48) return;
+    didSwipeAt = Date.now();
+    if (dx > 48) {
+      goPrevStep();
+    } else if (dx < -48) {
+      tryGoNextStep();
+    }
+  };
+
+  root.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      lastTouchAt = Date.now();
+      beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  root.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  root.addEventListener('touchend', endSwipe, { passive: true });
+  root.addEventListener('touchcancel', endSwipe, { passive: true });
+
+  root.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || Date.now() - lastTouchAt < 500) return;
+    if (e.target.closest('button, input, textarea, .skip-btn, .dot')) return;
+    beginSwipe(e.clientX, e.clientY);
+  });
+  root.addEventListener('mousemove', (e) => {
+    if (!isTracking || Date.now() - lastTouchAt < 500) return;
+    moveSwipe(e.clientX, e.clientY);
+  });
+  root.addEventListener('mouseup', () => {
+    if (Date.now() - lastTouchAt < 500) return;
+    endSwipe();
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -3772,23 +4138,119 @@ function bindMyNotes(root, ctx) {
 
   const composer = root.querySelector('#noteComposerCard');
   const repSelect = root.querySelector('#noteReportSelect');
+  const repPickerBtn = root.querySelector('#noteReportPicker');
   const quoteInput = root.querySelector('#noteQuoteInput');
   const bodyInput = root.querySelector('#noteBodyInput');
   const filterRow = root.querySelector('#notesFilterRow');
   const listEl = root.querySelector('#notesList');
   const emptyEl = root.querySelector('#notesEmptyCard');
 
-  if (repSelect) {
-    repSelect.innerHTML = getState()
-      .intelItems.map((i) => `<option value="${escapeHtml(i.id)}">[${escapeHtml(i.category)}] ${escapeHtml(i.shortTitle || i.title)}</option>`)
-      .join('');
-  }
+  const allReports = getState().intelItems || [];
+  let selectedReportId = allReports[0]?.id || '';
+
+  const renderSelectedReportCard = () => {
+    const rep = allReports.find((r) => r.id === selectedReportId) || allReports[0];
+    if (!rep) return;
+    selectedReportId = rep.id;
+    if (repSelect) repSelect.value = rep.id;
+    if (repPickerBtn) {
+      repPickerBtn.innerHTML = `
+        <div class="nt-rep-picker-top">
+          <span class="nt-rep-picker-cat">${escapeHtml(rep.category || '精选研报')}</span>
+          <span class="nt-rep-picker-change">更换研报 ›</span>
+        </div>
+        <div class="nt-rep-picker-title">${escapeHtml(rep.shortTitle || rep.title)}</div>
+        <div class="nt-rep-picker-meta">${escapeHtml(rep.shortSource || rep.source || '咕哒智库')} · ${escapeHtml(rep.timeLabel || '今日')}</div>`;
+    }
+  };
+  renderSelectedReportCard();
+
+  repPickerBtn?.addEventListener('click', () => {
+    const reports = getState().intelItems || [];
+    const cats = ['全部', ...Array.from(new Set(reports.map((r) => r.category).filter(Boolean)))];
+    let pickerCat = '全部';
+    let pickerKw = '';
+
+    ctx.openSheet({
+      title: '选择关联研报',
+      bodyHtml: `
+        <input type="search" class="guda-rep-search" id="repPickerSearch" placeholder="搜索研报标题或机构信源..." />
+        <div class="guda-rep-cats" id="repPickerCats"></div>
+        <div class="guda-rep-list" id="repPickerList"></div>`,
+      onBind: (sheet) => {
+        const searchEl = sheet.querySelector('#repPickerSearch');
+        const catsEl = sheet.querySelector('#repPickerCats');
+        const listWrap = sheet.querySelector('#repPickerList');
+
+        const drawPicker = () => {
+          if (catsEl) {
+            catsEl.innerHTML = cats
+              .map((c) => `<button type="button" class="guda-rep-cat ${c === pickerCat ? 'is-active' : ''}" data-pick-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`)
+              .join('');
+            catsEl.querySelectorAll('[data-pick-cat]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                pickerCat = btn.getAttribute('data-pick-cat') || '全部';
+                drawPicker();
+              });
+            });
+          }
+
+          const kw = pickerKw.trim().toLowerCase();
+          const filteredReps = reports.filter((r) => {
+            if (pickerCat !== '全部' && r.category !== pickerCat) return false;
+            if (!kw) return true;
+            const hay = `${r.title} ${r.shortTitle || ''} ${r.source || ''} ${r.shortSource || ''} ${r.category || ''}`.toLowerCase();
+            return hay.includes(kw);
+          });
+
+          if (!listWrap) return;
+          if (!filteredReps.length) {
+            listWrap.innerHTML = '<div class="guda-rep-empty">未找到匹配研报，换个关键词试试</div>';
+            return;
+          }
+          listWrap.innerHTML = filteredReps
+            .map((r) => {
+              const isSel = r.id === selectedReportId;
+              return `
+                <button type="button" class="guda-rep-opt ${isSel ? 'is-selected' : ''}" data-pick-rid="${escapeHtml(r.id)}">
+                  <div class="guda-rep-opt-main">
+                    <div class="guda-rep-opt-top">
+                      <span class="guda-rep-opt-tag">${escapeHtml(r.category || '研报')}</span>
+                      <span class="guda-rep-opt-meta">${escapeHtml(r.shortSource || r.source || '')} · ${escapeHtml(r.timeLabel || '')}</span>
+                    </div>
+                    <div class="guda-rep-opt-title">${escapeHtml(r.shortTitle || r.title)}</div>
+                  </div>
+                  <span class="guda-rep-check">${isSel ? '✓' : ''}</span>
+                </button>`;
+            })
+            .join('');
+
+          listWrap.querySelectorAll('[data-pick-rid]').forEach((opt) => {
+            opt.addEventListener('click', () => {
+              selectedReportId = opt.getAttribute('data-pick-rid') || selectedReportId;
+              renderSelectedReportCard();
+              ctx.closeSheet();
+            });
+          });
+        };
+
+        searchEl?.addEventListener('input', () => {
+          pickerKw = searchEl.value || '';
+          drawPicker();
+        });
+        drawPicker();
+      }
+    });
+  });
 
   let activeCat = '全部';
 
   const openComposer = (show = true) => {
     composer?.classList.toggle('is-hidden', !show);
-    if (show) bodyInput?.focus();
+    if (show) {
+      renderSelectedReportCard();
+      bodyInput?.focus();
+    }
   };
 
   const renderNotes = () => {

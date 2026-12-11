@@ -575,14 +575,20 @@ function createInitialState() {
       }
     ],
     folders: [
-      { id: 'ai-chip', name: 'AI 算力与芯片追踪', tag: '硬核芯片', count: 4, updated: '今日更新', desc: '聚焦算力芯片架构、封装产能与液冷散热供应链一线情报。' },
-      { id: 'ev-overseas', name: '新能源出海台账', tag: '产业出海', count: 1, updated: '3天前', desc: '追踪欧洲与东南亚新能源整车及电池本地化建厂进度。' },
-      { id: 'macro-finance', name: '全球宏观与央行', tag: '宏观金融', count: 2, updated: '上周', desc: '汇集各国央行流动性工具、汇率与头部固收团队纪要。' }
+      { id: 'ai-chip', name: 'AI 算力与芯片追踪', tag: '硬核芯片', theme: 'folder-red', cover: 'assets/extracted/img_eeadb9f6b4e0.jpg', count: 4, updated: '今日更新', desc: '聚焦算力芯片架构、封装产能与液冷散热供应链一线情报。' },
+      { id: 'ev-overseas', name: '新能源出海台账', tag: '产业出海', theme: 'folder-orange', cover: 'assets/extracted/img_82b2f0f2ce64.jpg', count: 1, updated: '3天前', desc: '追踪欧洲与东南亚新能源整车及电池本地化建厂进度。' },
+      { id: 'macro-finance', name: '全球宏观与央行', tag: '宏观金融', theme: 'folder-blue', cover: 'assets/extracted/img_d4c2b9735901.jpg', count: 2, updated: '上周', desc: '汇集各国央行流动性工具、汇率与头部固收团队纪要。' },
+      { id: 'consumer-channel', name: '消费龙头渠道调研', tag: '消费动销', theme: 'folder-rose', cover: 'assets/extracted/img_4ea18a7dacb3.jpg', count: 2, updated: '2天前', desc: '跟踪白酒、家电与商超终端动销及渠道库存拐点。' },
+      { id: 'aerospace-frontier', name: '商业航天与机器人', tag: '硬核前沿', theme: 'folder-indigo', cover: 'assets/media/topic_cover_datacenter.png', count: 3, updated: '昨日更新', desc: '聚焦低轨卫星组网、人形机器人灵巧手与算力基础设施。' },
+      { id: 'semi-chain', name: '先进封装与供应链', tag: '半导体链', theme: 'folder-emerald', cover: 'assets/media/chip-photo.jpg', count: 2, updated: '今日更新', desc: '深入拆解 CoWoS-L、HBM4 测试良率与晶圆设备交付节奏。' }
     ],
     folderItemMap: {
       'ai-chip': ['intel-nvda-next', 'intel-cowos-hbm', 'intel-claude-next', 'intel-gemini-bf'],
       'ev-overseas': ['intel-eu-ev'],
-      'macro-finance': ['intel-pboc-liquidity', 'intel-foreign-flow']
+      'macro-finance': ['intel-pboc-liquidity', 'intel-foreign-flow'],
+      'consumer-channel': ['intel-foreign-flow', 'intel-eu-ev'],
+      'aerospace-frontier': ['intel-claude-next', 'intel-gemini-bf', 'intel-nvda-next'],
+      'semi-chain': ['intel-cowos-hbm', 'intel-nvda-next']
     },
     searchHistory: ['美联储降息', '新能源出海', '消费电子备货', '光伏产能出清', '创新药BD交易', '低空经济'],
     lastSearchQuery: 'AI 算力',
@@ -668,10 +674,20 @@ function loadState() {
     if (!Array.isArray(mergedReminders.customDays) || !mergedReminders.customDays.length) {
       mergedReminders.customDays = base.reminders.customDays;
     }
-    const mergedFolderMap =
-      parsed.folderItemMap && typeof parsed.folderItemMap === 'object'
-        ? { ...base.folderItemMap, ...parsed.folderItemMap }
-        : base.folderItemMap;
+    const baseMap = base.folderItemMap || {};
+    const parsedMap = parsed.folderItemMap && typeof parsed.folderItemMap === 'object' ? parsed.folderItemMap : {};
+    const mergedFolderMap = { ...baseMap, ...parsedMap };
+    const baseFolderById = new Map((base.folders || []).map((f) => [f.id, f]));
+    let mergedFolders = base.folders;
+    if (Array.isArray(parsed.folders) && parsed.folders.length) {
+      const enriched = parsed.folders.map((f) => {
+        const def = baseFolderById.get(f.id);
+        return def ? { ...def, ...f, cover: f.cover || def.cover, theme: f.theme || def.theme } : f;
+      });
+      const existingIds = new Set(enriched.map((f) => f.id));
+      const extras = (base.folders || []).filter((f) => !existingIds.has(f.id));
+      mergedFolders = [...enriched, ...extras];
+    }
     return {
       ...base,
       ...parsed,
@@ -681,7 +697,7 @@ function loadState() {
       pastVanes: Array.isArray(parsed.pastVanes) && parsed.pastVanes.length ? parsed.pastVanes : base.pastVanes,
       reminders: mergedReminders,
       intelItems: Array.isArray(parsed.intelItems) && parsed.intelItems.length ? parsed.intelItems : base.intelItems,
-      folders: Array.isArray(parsed.folders) && parsed.folders.length ? parsed.folders : base.folders,
+      folders: mergedFolders,
       folderItemMap: mergedFolderMap,
       searchHistory: Array.isArray(parsed.searchHistory) ? parsed.searchHistory : base.searchHistory,
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : base.notifications,
@@ -968,6 +984,8 @@ export function createFolder(name, desc = '') {
     id: `folder-${Date.now()}`,
     name: trimmed,
     tag: '自定义专题',
+    theme: 'folder-emerald',
+    cover: 'assets/extracted/img_eeadb9f6b4e0.jpg',
     count: 1,
     updated: '刚刚创建',
     desc: desc || '自定义追踪专题收藏夹。'
