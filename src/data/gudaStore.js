@@ -5,6 +5,7 @@
 
 const STORAGE_KEY = 'guda_true_v2_state';
 const listeners = new Set();
+const liveIntelMap = new Map();
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -976,8 +977,35 @@ export function addVaneEvidence(text) {
 /* 情报库、收藏与检索                                                  */
 /* ------------------------------------------------------------------ */
 
+export function registerLiveIntelItems(items = []) {
+  for (const item of items) {
+    if (!item || !item.id) continue;
+    const saved = state.intelItems.find((it) => it.id === item.id);
+    if (saved) {
+      liveIntelMap.set(item.id, saved);
+    } else {
+      liveIntelMap.set(item.id, item);
+    }
+  }
+}
+
+function ensureIntelItemInState(id) {
+  let target = state.intelItems.find((item) => item.id === id);
+  if (target) return target;
+  const live = liveIntelMap.get(id);
+  if (!live) return null;
+  target = clone(live);
+  state.intelItems.unshift(target);
+  liveIntelMap.set(id, target);
+  return target;
+}
+
 export function getReportById(id) {
-  return state.intelItems.find((item) => item.id === id) || state.intelItems[0];
+  return (
+    state.intelItems.find((item) => item.id === id) ||
+    liveIntelMap.get(id) ||
+    state.intelItems[0]
+  );
 }
 
 export function filterHomeItems(category, tabMode = state.homeTab) {
@@ -991,7 +1019,7 @@ export function filterHomeItems(category, tabMode = state.homeTab) {
 }
 
 export function toggleFavorite(id) {
-  const target = state.intelItems.find((item) => item.id === id);
+  const target = ensureIntelItemInState(id);
   if (!target) return false;
   target.favorite = !target.favorite;
   persist();
@@ -1015,7 +1043,7 @@ export function getFavoriteItems(filterType = '全部') {
 }
 
 export function toggleLikeReport(id) {
-  const target = state.intelItems.find((item) => item.id === id);
+  const target = ensureIntelItemInState(id);
   if (!target) return null;
   target.liked = !target.liked;
   target.likes += target.liked ? 1 : -1;

@@ -10,6 +10,7 @@ import {
   getPastVanes,
   getPastVaneById,
   getReportById,
+  registerLiveIntelItems,
   filterHomeItems,
   toggleFavorite,
   clearAllFavorites,
@@ -55,6 +56,7 @@ import {
   updateReminders,
   resetDemoData
 } from '../data/gudaStore.js';
+import { searchLiveNews, openExternalUrl } from '../services/liveSearch.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -861,6 +863,191 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
   };
   renderRankList(matchedItems);
 
+  // 实时公开资讯检索区块（免费公开源直连，支持详情与一键打开原文）
+  let liveState = { loading: true, items: [], sources: [], allFailed: false, expanded: false, reqSeq: 0 };
+  let activePrimaryTab = '综合';
+  let livePanel = null;
+
+  const ensureLivePanel = () => {
+    if (!feedFlow) return null;
+    if (!livePanel) {
+      livePanel = document.createElement('section');
+      livePanel.className = 'live-search-panel';
+      feedFlow.prepend(livePanel);
+    }
+    return livePanel;
+  };
+
+  const getFilteredLiveItems = () => {
+    if (activePrimaryTab === '早八简报') {
+      const briefs = liveState.items.filter((it) => it.liveProvider === 'wscn-live');
+      return briefs.length ? briefs : liveState.items;
+    }
+    if (activePrimaryTab === '研报') {
+      const articles = liveState.items.filter((it) => it.liveProvider !== 'wscn-live');
+      return articles.length ? articles : liveState.items;
+    }
+    return liveState.items;
+  };
+
+  const renderLivePanel = () => {
+    const panel = ensureLivePanel();
+    if (!panel) return;
+    const shouldShow = ['综合', '早八简报', '研报'].includes(activePrimaryTab);
+    panel.style.display = shouldShow ? '' : 'none';
+    if (!shouldShow) return;
+
+    if (liveState.loading) {
+      panel.innerHTML = `
+        <div class="live-search-head">
+          <div class="live-search-title-wrap">
+            <span class="live-dot is-pulse"></span>
+            <strong class="live-search-title">实时公开资讯</strong>
+            <span class="live-search-count">检索中…</span>
+          </div>
+          <span class="live-search-sub">见闻文章 · 7×24快讯 · HN</span>
+        </div>
+        <div class="live-skeleton-list">
+          <div class="live-skeleton-row"></div>
+          <div class="live-skeleton-row"></div>
+          <div class="live-skeleton-row"></div>
+        </div>`;
+      return;
+    }
+
+    const okSources = liveState.sources.filter((s) => s.status === 'ok').length;
+    const filtered = getFilteredLiveItems();
+    const visible = liveState.expanded ? filtered : filtered.slice(0, 6);
+
+    if (liveState.allFailed) {
+      panel.innerHTML = `
+        <div class="live-search-head">
+          <div class="live-search-title-wrap">
+            <span class="live-dot is-warn"></span>
+            <strong class="live-search-title">实时公开资讯</strong>
+          </div>
+          <button type="button" class="live-refresh-btn" data-live-retry>重试</button>
+        </div>
+        <div class="live-empty-box">
+          暂未连上公开资讯源（可能处于离线状态或网络超时），下方仍可浏览本地演示情报。
+        </div>`;
+      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+      return;
+    }
+
+    if (!filtered.length) {
+      panel.innerHTML = `
+        <div class="live-search-head">
+          <div class="live-search-title-wrap">
+            <span class="live-dot"></span>
+            <strong class="live-search-title">实时公开资讯</strong>
+            <span class="live-search-count">0 条</span>
+          </div>
+          <button type="button" class="live-refresh-btn" data-live-retry>刷新</button>
+        </div>
+        <div class="live-empty-box">
+          暂未在公开源中找到与「${escapeHtml(query)}」直接匹配的资讯，建议换一个更简短的关键词（如 OpenAI、英伟达、AI）。
+        </div>`;
+      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+      return;
+    }
+
+    const rowsHtml = visible
+      .map(
+        (item) => `
+          <article class="live-news-card" data-live-id="${escapeHtml(item.id)}">
+            <div class="live-news-top">
+              <span class="live-tag ${item.liveProvider === 'hacker-news' ? 'is-intl' : item.liveProvider === 'wscn-live' ? 'is-flash' : ''}">${escapeHtml(item.liveTag)}</span>
+              <span class="live-meta">${escapeHtml(item.shortSource)} · ${escapeHtml(item.timeLabel)}</span>
+            </div>
+            <h4 class="live-news-title">${escapeHtml(item.title)}</h4>
+            <p class="live-news-summary">${escapeHtml(item.summary)}</p>
+            <div class="live-news-foot">
+              <span class="live-host">${escapeHtml(item.sourceHost || '公开信源')}</span>
+              <div class="live-actions">
+                <button type="button" class="live-detail-btn" data-live-detail="${escapeHtml(item.id)}">详情</button>
+                <button type="button" class="live-open-btn" data-live-url="${escapeHtml(item.sourceUrl)}">原文 ↗</button>
+              </div>
+            </div>
+          </article>`
+      )
+      .join('');
+
+    const moreHtml =
+      filtered.length > 6
+        ? `<button type="button" class="live-more-btn" data-live-toggle>${
+            liveState.expanded ? '收起部分结果' : `展开全部 ${filtered.length} 条实时资讯`
+          }</button>`
+        : '';
+
+    panel.innerHTML = `
+      <div class="live-search-head">
+        <div class="live-search-title-wrap">
+          <span class="live-dot"></span>
+          <strong class="live-search-title">实时公开资讯</strong>
+          <span class="live-search-count">共 ${filtered.length} 条</span>
+        </div>
+        <div class="live-head-right">
+          <span class="live-search-sub">${okSources}/${liveState.sources.length} 源在线</span>
+          <button type="button" class="live-refresh-btn" data-live-retry>刷新</button>
+        </div>
+      </div>
+      <div class="live-news-list">${rowsHtml}</div>
+      ${moreHtml}`;
+
+    panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+    panel.querySelector('[data-live-toggle]')?.addEventListener('click', () => {
+      liveState.expanded = !liveState.expanded;
+      renderLivePanel();
+    });
+    panel.querySelectorAll('[data-live-url]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const url = btn.getAttribute('data-live-url');
+        if (!openExternalUrl(url)) {
+          ctx.toast('原文链接无效');
+        }
+      });
+    });
+    panel.querySelectorAll('.live-news-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const reportId = card.getAttribute('data-live-id');
+        if (reportId) ctx.navigate('report-detail', { id: reportId });
+      });
+    });
+    panel.querySelectorAll('[data-live-detail]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const reportId = btn.getAttribute('data-live-detail');
+        if (reportId) ctx.navigate('report-detail', { id: reportId });
+      });
+    });
+  };
+
+  const runLiveSearch = async (force = false) => {
+    const seq = ++liveState.reqSeq;
+    liveState.loading = true;
+    renderLivePanel();
+    try {
+      const res = await searchLiveNews(query, { force });
+      if (seq !== liveState.reqSeq || !root.isConnected) return;
+      registerLiveIntelItems(res.items);
+      liveState.loading = false;
+      liveState.items = res.items;
+      liveState.sources = res.sources;
+      liveState.allFailed = Boolean(res.allFailed);
+      renderLivePanel();
+    } catch {
+      if (seq !== liveState.reqSeq || !root.isConnected) return;
+      liveState.loading = false;
+      liveState.items = [];
+      liveState.allFailed = true;
+      renderLivePanel();
+    }
+  };
+
+  runLiveSearch(false);
+
   // AI 问情报 DeepSearch 综合答复面板
   const syncDeepSearchPanel = () => {
     if (!feedFlow) return;
@@ -961,6 +1148,8 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
       el.classList.add('active');
       el.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
       const tabLabel = el.textContent.trim();
+      activePrimaryTab = tabLabel;
+      renderLivePanel();
       showVaneTabCard(tabLabel === '风向');
       if (tabLabel === '综合') {
         if (rankCard) rankCard.style.display = '';
@@ -1692,13 +1881,45 @@ function bindReportDetail(root, ctx) {
   const metaSpans = root.querySelectorAll('.meta-row span');
 
   if (navSourceSpan) navSourceSpan.textContent = sourceKey;
-  if (navSourceImg && item.sourceAvatar) navSourceImg.src = item.sourceAvatar;
-  if (tagSource) tagSource.textContent = item.isSourceDoc ? '一手信源' : '深度简报';
+  if (navSourceImg) {
+    if (item.sourceAvatar) {
+      navSourceImg.src = item.sourceAvatar;
+      navSourceImg.style.display = '';
+    } else {
+      navSourceImg.style.display = 'none';
+    }
+  }
+  if (tagSource) tagSource.textContent = item.isLive ? '实时公开源' : item.isSourceDoc ? '一手信源' : '深度简报';
   if (tagTopic) tagTopic.textContent = item.category;
-  if (tagVerify) tagVerify.textContent = item.verified ? `已交叉核验 · ${item.sourceCount || 3} 个信源` : '待交叉核验';
+  if (tagVerify) {
+    tagVerify.textContent = item.isLive
+      ? `公开原文 · ${item.sourceHost || '外部链接'}`
+      : item.verified
+        ? `已交叉核验 · ${item.sourceCount || 3} 个信源`
+        : '待交叉核验';
+  }
   if (titleEl) titleEl.textContent = item.title;
   if (metaSpans[0]) metaSpans[0].textContent = `${item.timeLabel} · ${item.readTime || '约需 4 分钟'}`;
-  if (metaSpans[1]) metaSpans[1].textContent = `原文 ${item.wordCount || '5,200 字'}`;
+  if (metaSpans[1]) metaSpans[1].textContent = item.isLive ? item.wordCount || '公开网页原文' : `原文 ${item.wordCount || '5,200 字'}`;
+
+  const metaRowEl = root.querySelector('.meta-row');
+  root.querySelector('.live-origin-banner')?.remove();
+  if (item.sourceUrl && metaRowEl) {
+    const banner = document.createElement('div');
+    banner.className = 'live-origin-banner';
+    banner.innerHTML = `
+      <div class="live-origin-info">
+        <span class="live-origin-label">原始信源链接</span>
+        <span class="live-origin-url">${escapeHtml(item.sourceHost || item.sourceUrl)}</span>
+      </div>
+      <button type="button" class="live-origin-btn">打开原文 ↗</button>`;
+    banner.querySelector('.live-origin-btn')?.addEventListener('click', () => {
+      if (!openExternalUrl(item.sourceUrl)) {
+        ctx.toast('原文链接无效');
+      }
+    });
+    metaRowEl.insertAdjacentElement('afterend', banner);
+  }
 
   const bullets = item.bullets || [];
   const aiBadge = root.querySelector('.ai-badge');
@@ -1764,17 +1985,26 @@ function bindReportDetail(root, ctx) {
 
   const proBtn = root.querySelector('.pro-btn');
   if (proBtn) {
-    if (st.user.isPro) {
-      proBtn.textContent = '已解锁 Pro 原件';
-    }
-    proBtn.addEventListener('click', () => {
-      if (getState().user.isPro) {
-        const res = toggleOfflineCache(item.id);
-        ctx.toast(res.cached ? 'Pro 原件 PDF 已缓存至本地离线库' : '已从离线缓存移除');
-      } else {
-        ctx.navigate('vip-pro');
+    if (item.sourceUrl) {
+      proBtn.textContent = '打开原文 ↗';
+      proBtn.addEventListener('click', () => {
+        if (!openExternalUrl(item.sourceUrl)) {
+          ctx.toast('原文链接无效');
+        }
+      });
+    } else {
+      if (st.user.isPro) {
+        proBtn.textContent = '已解锁 Pro 原件';
       }
-    });
+      proBtn.addEventListener('click', () => {
+        if (getState().user.isPro) {
+          const res = toggleOfflineCache(item.id);
+          ctx.toast(res.cached ? 'Pro 原件 PDF 已缓存至本地离线库' : '已从离线缓存移除');
+        } else {
+          ctx.navigate('vip-pro');
+        }
+      });
+    }
   }
 
   root.querySelector('.note-input-ph')?.addEventListener('click', () => {
@@ -1834,7 +2064,7 @@ function bindReportDetail(root, ctx) {
   });
 
   shareBtn?.addEventListener('click', () => {
-    ctx.share({ title: item.title, text: item.summary });
+    ctx.share({ title: item.title, text: item.summary, url: item.sourceUrl || undefined });
   });
 }
 
@@ -6761,12 +6991,6 @@ function openSettingsSheet(ctx) {
 export function resolveEffectivePageId(route) {
   if (route.name === 'collections' && getFavoriteItems('全部').length === 0) {
     return 'empty-favorites';
-  }
-  if (route.name === 'search-results') {
-    const q = String(route.params.q || getState().lastSearchQuery || '').trim();
-    if (q && searchIntel(q).length === 0) {
-      return 'empty-search';
-    }
   }
   return route.name;
 }
