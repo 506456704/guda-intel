@@ -56,7 +56,7 @@ import {
   updateReminders,
   resetDemoData
 } from '../data/gudaStore.js';
-import { searchLiveNews, openExternalUrl } from '../services/liveSearch.js';
+import { searchLiveNews, fetchHomeFeed, openExternalUrl } from '../services/liveSearch.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -85,10 +85,32 @@ function renderHomeNewsItemHtml(item) {
     .slice(0, 3)
     .map((src) => `<img class="src-dot-img" src="${escapeHtml(src)}" alt="源" />`)
     .join('');
+  const fallbackTheme =
+    item.liveProvider === 'hacker-news'
+      ? 'is-intl'
+      : item.liveProvider === 'wscn-live'
+        ? 'is-flash'
+        : 'is-news';
+  const fallbackLabel =
+    item.liveProvider === 'hacker-news'
+      ? 'HN'
+      : item.liveProvider === 'wscn-live'
+        ? '快讯'
+        : '要闻';
+  const thumbInner = item.thumb
+    ? `<img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.shortTitle || item.title)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="news-thumb-fallback ${fallbackTheme}" style="display:none;"><span>${fallbackLabel}</span></div>`
+    : `<div class="news-thumb-fallback ${fallbackTheme}"><span>${fallbackLabel}</span></div>`;
+  const sourceMeta = item.isLive
+    ? `${escapeHtml(item.shortSource || '公开源')} · ${escapeHtml(item.timeLabel)}`
+    : `${item.sourceCount} 个信源 · ${escapeHtml(item.timeLabel)}`;
+  const actionBtn = item.sourceUrl
+    ? `<button type="button" class="read-btn home-open-origin-btn" data-home-url="${escapeHtml(item.sourceUrl)}">原文 ↗</button>`
+    : `<span class="read-btn">细读原文</span>`;
+
   return `
     <article class="news-item" data-report-id="${escapeHtml(item.id)}">
       <div class="news-thumb-wrap">
-        <img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.shortTitle || item.title)}" />
+        ${thumbInner}
         <span class="thumb-tag-top">${escapeHtml(item.badgeTop)}</span>
         <span class="thumb-tag-bottom">${escapeHtml(item.badgeBottom)}</span>
       </div>
@@ -99,10 +121,10 @@ function renderHomeNewsItemHtml(item) {
         </div>
         <div class="news-footer">
           <div class="source-group">
-            <div class="source-dots">${dots}</div>
-            <span>${item.sourceCount} 个信源 · ${escapeHtml(item.timeLabel)}</span>
+            ${dots ? `<div class="source-dots">${dots}</div>` : ''}
+            <span>${sourceMeta}</span>
           </div>
-          <span class="read-btn">细读原文</span>
+          ${actionBtn}
         </div>
       </div>
     </article>`;
@@ -250,38 +272,144 @@ function bindHome(root, ctx) {
     syncVaneUi();
   }
 
-  // 今日简报 / 一手信源库 双 Tab + 分类胶囊过滤
+  // 今日简报 / 一手信源库 双 Tab + 分类胶囊过滤（接入免费实时公开信息源）
   const stage = root.querySelector('#v17DualTabs');
   const newsList = root.querySelector('.news-list');
   const modBody = root.querySelector('.v10-mod-body');
   let sourceLinkBar = null;
+  let homeLiveBar = null;
+  let homeMoreBtn = null;
+  let homeFeedState = { loading: true, items: [], sources: [], fallback: false, expanded: false, reqSeq: 0 };
 
-  const renderNewsFeed = () => {
+  const ensureHomeLiveBar = () => {
+    if (!newsList || !newsList.parentElement) return null;
+    if (!homeLiveBar) {
+      homeLiveBar = document.createElement('div');
+      homeLiveBar.className = 'home-live-bar';
+      newsList.parentElement.insertBefore(homeLiveBar, newsList);
+    }
+    return homeLiveBar;
+  };
+
+  const renderHomeStatusAndList = () => {
     const curState = getState();
-    const items = filterHomeItems(curState.homeCategory, curState.homeTab);
+    const bar = ensureHomeLiveBar();
     if (!newsList) return;
-    if (!items.length) {
-      newsList.innerHTML = `<div style="padding:20px 10px;text-align:center;color:#7C8782;font-size:12.5px;">该分类下暂无更多快讯，点击「全部」查看全部内容</div>`;
+
+    if (homeMoreBtn) {
+      homeMoreBtn.remove();
+      homeMoreBtn = null;
+    }
+
+    if (homeFeedState.loading) {
+      if (bar) {
+        bar.innerHTML = `
+          <span class="home-live-status"><span class="live-dot is-pulse"></span>正在拉取${curState.homeTab === 'right' ? '一手信源' : '今日简报'}（${escapeHtml(curState.homeCategory)}）…</span>
+          <span class="home-live-meta">免费公开源</span>`;
+      }
+      newsList.innerHTML = `
+        <div class="live-skeleton-list" style="padding:4px 0;">
+          <div class="live-skeleton-row" style="height:86px;"></div>
+          <div class="live-skeleton-row" style="height:86px;"></div>
+          <div class="live-skeleton-row" style="height:86px;"></div>
+        </div>`;
     } else {
-      newsList.innerHTML = items.map(renderHomeNewsItemHtml).join('');
-      newsList.querySelectorAll('.news-item').forEach((card) => {
-        card.addEventListener('click', () => {
-          ctx.navigate('report-detail', { id: card.dataset.reportId });
+      const displayItems = homeFeedState.fallback
+        ? filterHomeItems(curState.homeCategory, curState.homeTab)
+        : homeFeedState.items;
+      const okCount = homeFeedState.sources.filter((s) => s.status === 'ok').length;
+
+      if (bar) {
+        if (homeFeedState.fallback) {
+          bar.innerHTML = `
+            <span class="home-live-status"><span class="live-dot is-warn"></span>实时源暂不可用，已回退本地演示数据</span>
+            <button type="button" class="live-refresh-btn" data-home-refresh>重试</button>`;
+        } else {
+          bar.innerHTML = `
+            <span class="home-live-status"><span class="live-dot"></span>实时公开源 · 共 ${displayItems.length} 条（${okCount}/${homeFeedState.sources.length} 源在线）</span>
+            <button type="button" class="live-refresh-btn" data-home-refresh>刷新</button>`;
+        }
+        bar.querySelector('[data-home-refresh]')?.addEventListener('click', () => loadHomeFeed(true));
+      }
+
+      if (!displayItems.length) {
+        newsList.innerHTML = `<div style="padding:20px 10px;text-align:center;color:#7C8782;font-size:12.5px;">该分类下暂未拉取到最新公开资讯，点击右上角「刷新」或切换「全部」查看</div>`;
+      } else {
+        const visible = homeFeedState.expanded ? displayItems : displayItems.slice(0, 6);
+        newsList.innerHTML = visible.map(renderHomeNewsItemHtml).join('');
+        newsList.querySelectorAll('.news-item').forEach((card) => {
+          card.addEventListener('click', () => {
+            ctx.navigate('report-detail', { id: card.dataset.reportId });
+          });
         });
-      });
+        newsList.querySelectorAll('[data-home-url]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const url = btn.getAttribute('data-home-url');
+            if (!openExternalUrl(url)) {
+              ctx.toast('原文链接无效');
+            }
+          });
+        });
+
+        if (displayItems.length > 6 && newsList.parentElement) {
+          homeMoreBtn = document.createElement('button');
+          homeMoreBtn.type = 'button';
+          homeMoreBtn.className = 'home-live-more-btn';
+          homeMoreBtn.textContent = homeFeedState.expanded
+            ? '收起部分资讯'
+            : `展开更多（还有 ${displayItems.length - 6} 条实时资讯）`;
+          homeMoreBtn.addEventListener('click', () => {
+            homeFeedState.expanded = !homeFeedState.expanded;
+            renderHomeStatusAndList();
+          });
+          newsList.insertAdjacentElement('afterend', homeMoreBtn);
+        }
+      }
     }
 
     if (modBody) {
       if (!sourceLinkBar) {
         sourceLinkBar = document.createElement('div');
         sourceLinkBar.style.cssText = 'display:none;margin-top:10px;padding:9px 12px;border-radius:12px;background:#ECFDF5;color:#059669;font-size:12px;font-weight:700;align-items:center;justify-content:space-between;cursor:pointer;';
-        sourceLinkBar.innerHTML = '<span>已按一手财报与机构原件筛选</span><span>管理全部订阅信源 ›</span>';
+        sourceLinkBar.innerHTML = '<span>已按海外一手原站与深度文章实时拉取</span><span>管理全部订阅信源 ›</span>';
         sourceLinkBar.addEventListener('click', () => ctx.navigate('source-manage'));
         modBody.appendChild(sourceLinkBar);
       }
       sourceLinkBar.style.display = curState.homeTab === 'right' ? 'flex' : 'none';
     }
   };
+
+  const loadHomeFeed = async (force = false) => {
+    const curState = getState();
+    const seq = ++homeFeedState.reqSeq;
+    homeFeedState.loading = true;
+    homeFeedState.expanded = false;
+    renderHomeStatusAndList();
+    try {
+      const res = await fetchHomeFeed({
+        tab: curState.homeTab,
+        category: curState.homeCategory,
+        force
+      });
+      if (seq !== homeFeedState.reqSeq || !root.isConnected) return;
+      registerLiveIntelItems(res.items);
+      homeFeedState.loading = false;
+      homeFeedState.items = res.items;
+      homeFeedState.sources = res.sources;
+      homeFeedState.fallback = Boolean(res.allFailed);
+      renderHomeStatusAndList();
+    } catch {
+      if (seq !== homeFeedState.reqSeq || !root.isConnected) return;
+      homeFeedState.loading = false;
+      homeFeedState.items = [];
+      homeFeedState.sources = [];
+      homeFeedState.fallback = true;
+      renderHomeStatusAndList();
+    }
+  };
+
+  const renderNewsFeed = () => loadHomeFeed(false);
 
   if (stage) {
     const tabBtns = stage.querySelectorAll('.v17-tab-btn');

@@ -2177,3 +2177,81 @@ html .page-canvas[data-page="empty-favorites"] .col-mascot-peek {
   cursor: pointer;
   font-family: inherit;
 }
+
+/* 首页实时公开信息流状态栏、无图缩略卡与原文直达按钮 */
+.home-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: #f5fbf7;
+  border: 1px solid #e1f4e8;
+}
+
+.home-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1f2937;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-live-meta {
+  font-size: 10.5px;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+
+.news-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.news-thumb-fallback.is-news {
+  background: linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%);
+  color: #047857;
+}
+
+.news-thumb-fallback.is-flash {
+  background: linear-gradient(135deg, #ffedd5 0%, #fed7aa 100%);
+  color: #c2410c;
+}
+
+.news-thumb-fallback.is-intl {
+  background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+  color: #1d4ed8;
+}
+
+.home-open-origin-btn {
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.home-live-more-btn {
+  width: 100%;
+  margin-top: 10px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
