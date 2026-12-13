@@ -1381,7 +1381,7 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
               <div class="sv-stars"></div>
             </div>
             <div class="sv-rate-row" data-rate-key="vane">
-              <div class="sv-rate-top"><span>咕哒风向标交叉核验可信度</span><span class="sv-rate-label">请点击评分</span></div>
+              <div class="sv-rate-top"><span>咕哒AI 问情报可信度</span><span class="sv-rate-label">请点击评分</span></div>
               <div class="sv-stars"></div>
             </div>
             <div class="sv-rate-row" data-rate-key="search">
@@ -1631,7 +1631,7 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
             </div>
             <span class="nav-title">关于咕哒情报</span>
           </div>
-          <span class="nav-pill">v1.1.0</span>
+          <span class="nav-pill">v1.2.0</span>
         </div>
       </div>
 
@@ -1640,24 +1640,24 @@ export const PROFILE_SUB_PAGE_TEMPLATES = {
           <img class="ab-icon" src="assets/app-icon.png" alt="咕哒情报图标" />
           <div class="ab-name">咕哒情报</div>
           <div class="ab-slogan">看见真信号 · 一手情报，即刻洞察</div>
-          <span class="ab-ver-pill">正式体验版 v1.1.0 (Build 20261211)</span>
+          <span class="ab-ver-pill">正式体验版 v1.2.0 (Build 20261213)</span>
         </section>
 
         <section class="card">
           <div class="sec-head"><span class="sec-title">核心设计理念</span></div>
           <div class="ab-feat-grid">
             <div class="ab-feat"><strong>早八结构化简报</strong><span>3 分钟掌握隔夜科技、半导体与宏观主线变化</span></div>
-            <div class="ab-feat"><strong>风向标交叉核验</strong><span>多信源佐证与历史准确率复盘，拒绝单一观点</span></div>
+            <div class="ab-feat"><strong>风向标交叉核验</strong><span>按引用查看公开资料，事实与推断分开阅读</span></div>
             <div class="ab-feat"><strong>本地优先持久化</strong><span>笔记、收藏、订阅与问卷全量本地安全保存</span></div>
-            <div class="ab-feat"><strong>零付费纯净体验</strong><span>全端功能本地离线演示，不产生任何真实扣费</span></div>
+            <div class="ab-feat"><strong>零付费纯净体验</strong><span>在线检索与 AI 问答需联网，会员功能仅作演示</span></div>
           </div>
         </section>
 
         <section class="card">
           <div class="sec-head"><span class="sec-title">应用与合规信息</span></div>
           <div>
-            <div class="ab-row" id="abCheckVer"><span>版本更新检查</span><span class="ab-row-right">v1.1.0 · 已是最新 ›</span></div>
-            <div class="ab-row" id="abStorageRow"><span>数据存储方式</span><span class="ab-row-right">本机加密存储（离线可用）</span></div>
+            <div class="ab-row" id="abCheckVer"><span>当前版本信息</span><span class="ab-row-right">v1.2.0 ›</span></div>
+            <div class="ab-row" id="abStorageRow"><span>数据存储方式</span><span class="ab-row-right">本机存储</span></div>
             <div class="ab-row" data-ab-legal="user"><span>《用户服务协议》</span><span class="ab-row-right">查看详情 ›</span></div>
             <div class="ab-row" data-ab-legal="privacy"><span>《隐私保护政策》</span><span class="ab-row-right">查看详情 ›</span></div>
             <div class="ab-row" data-ab-legal="vip"><span>《会员服务与零扣费说明》</span><span class="ab-row-right">查看详情 ›</span></div>

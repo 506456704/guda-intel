@@ -5853,10 +5853,10 @@ function bindAboutGuda(root, ctx) {
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
 
   root.querySelector('#abCheckVer')?.addEventListener('click', () => {
-    ctx.toast('当前已是最新版本 v1.1.0（Build 20261211）');
+    ctx.toast('当前安装版本 v1.2.0（Build 20261213）');
   });
   root.querySelector('#abStorageRow')?.addEventListener('click', () => {
-    ctx.toast('全部资料、收藏与笔记安全保存在当前设备 LocalStorage');
+    ctx.toast('收藏与笔记保存在当前设备，清理应用数据会移除这些内容');
   });
   root.querySelectorAll('[data-ab-legal]').forEach((row) => {
     row.addEventListener('click', () => {
@@ -7798,7 +7798,7 @@ function openLegalAgreementSheet(ctx, docType = 'user') {
   };
   const bodies = {
     user: '欢迎使用「咕哒情报」。本版本为产品交互与体验演示版，平台提供的行业简报、风向标核验观点及研报摘要仅供信息研究参考，不构成任何投资建议。您的收藏、批注、订阅设置均安全存储在本地设备中。',
-    privacy: '咕哒情报严格遵循最小必要原则保护您的个人隐私。本演示应用中所有昵称、偏好赛道、浏览历史及本地缓存均只保存在您的浏览器或设备本地存储中，不会向第三方出售或共享您的个人数据。',
+    privacy: '偏好、收藏、笔记和搜索记录保存在本机。在线检索会向相关信源发送检索词，AI 问答会向 Cloudflare 服务提交问题和筛选后的公开资料。请勿输入敏感信息。',
     vip: '咕哒 Pro 会员包含无限畅读原件、早八完整语音播报、AI 深度拆解与离线导出 4 大核心权益。当前演示版本中点击开通或兑换码均仅做本地状态演示，不会产生任何真实扣费。'
   };
   ctx.openSheet({
