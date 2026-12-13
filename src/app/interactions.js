@@ -1,7 +1,9 @@
+import { searchHints } from '../services/searchHints.js';
 /**
  * 全页真实交互挂载中心：bindPageInteractions(effectivePageId, rootEl, ctx)
  * 为全部 25 个页面绑定真实状态同步、路由跳转、投票/收藏/筛选/开关/播放器/弹窗抽屉等交互，不留死按钮。
  */
+import { pickNewsCover } from '../services/newsCover.js';
 import {
   getState,
   getVaneStats,
@@ -11,6 +13,7 @@ import {
   getPastVaneById,
   getReportById,
   registerLiveIntelItems,
+  resolveReportDetail,
   filterHomeItems,
   toggleFavorite,
   clearAllFavorites,
@@ -54,16 +57,36 @@ import {
   redeemCouponDemo,
   addCustomSource,
   updateReminders,
+  addTrackedKeyword,
+  removeTrackedKeyword,
   resetDemoData
 } from '../data/gudaStore.js';
-import { searchLiveNews, fetchHomeFeed, openExternalUrl } from '../services/liveSearch.js';
+import {
+  searchLiveNews,
+  fetchHomeFeed,
+  fetchAuthorityFeed,
+  formatCollectedTime,
+  openExternalUrl
+} from '../services/liveSearch.js';
+import { openTimePickerSheet } from './timePicker.js';
+import { reminderService, collectTrackedTargets } from '../services/reminderService.js';
+import { getQuietHoursConflict, describeNextReminder } from '../services/reminderTime.js';
+import {
+  askIntelAi,
+  selectPublicSources,
+  formatCitedTextHtml,
+  isSafeHttpUrl
+} from '../services/askAi.js';
+import { openQrScanSheet } from './qrScanSheet.js';
+import { mountMorningBrief } from './morningBriefController.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatClock(sec) {
@@ -80,44 +103,90 @@ function getSourceBadgeClass(tag = '') {
   return 'sb-purple';
 }
 
+function getTierBadgeMeta(item) {
+  const tier = item?.sourceTier || (item?.liveProvider === 'hacker-news' ? 'community' : 'media');
+  if (tier === 'official') {
+    return { cls: 'is-official', label: '官方发布', thumbTheme: 'is-official', thumbLabel: '官方' };
+  }
+  if (tier === 'preprint') {
+    return { cls: 'is-preprint', label: '预印本', thumbTheme: 'is-preprint', thumbLabel: '预印' };
+  }
+  if (tier === 'community') {
+    return {
+      cls: 'is-intl',
+      label: '社区线索',
+      thumbTheme: 'is-intl',
+      thumbLabel: item?.liveProvider === 'hacker-news' ? 'HN' : '社区'
+    };
+  }
+  const isFlash = item?.liveProvider === 'wscn-live';
+  return {
+    cls: isFlash ? 'is-flash' : 'is-media',
+    label: '媒体',
+    thumbTheme: isFlash ? 'is-flash' : 'is-news',
+    thumbLabel: isFlash ? '快讯' : '媒体'
+  };
+}
+
+function renderSameTopicHtml(item, { compact = false } = {}) {
+  const peers = Array.isArray(item?.sameTopicSources) ? item.sameTopicSources : [];
+  if (!peers.length) return '';
+  const linksHtml = peers
+    .slice(0, 3)
+    .map(
+      (p) =>
+        `<button type="button" class="same-topic-link" data-cross-url="${escapeHtml(p.url)}" title="查看同题对照原文：${escapeHtml(p.fullSourceName || p.sourceName)}">${escapeHtml(p.sourceName)}${p.tierLabel ? `·${escapeHtml(p.tierLabel)}` : ''} ↗</button>`
+    )
+    .join('');
+  return `
+    <div class="same-topic-row ${compact ? 'is-compact' : ''}">
+      <span class="same-topic-label">同题对照</span>
+      <div class="same-topic-links">${linksHtml}</div>
+    </div>`;
+}
+
+function bindCrossUrlButtons(container, ctx) {
+  if (!container) return;
+  container.querySelectorAll('[data-cross-url]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const url = btn.getAttribute('data-cross-url');
+      if (!openExternalUrl(url)) {
+        ctx.toast('对照原文链接无效');
+      }
+    });
+  });
+}
+
 function renderHomeNewsItemHtml(item) {
   const dots = (item.sourceDots || [])
     .slice(0, 3)
     .map((src) => `<img class="src-dot-img" src="${escapeHtml(src)}" alt="源" />`)
     .join('');
-  const fallbackTheme =
-    item.liveProvider === 'hacker-news'
-      ? 'is-intl'
-      : item.liveProvider === 'wscn-live'
-        ? 'is-flash'
-        : 'is-news';
-  const fallbackLabel =
-    item.liveProvider === 'hacker-news'
-      ? 'HN'
-      : item.liveProvider === 'wscn-live'
-        ? '快讯'
-        : '要闻';
-  const thumbInner = item.thumb
-    ? `<img src="${escapeHtml(item.thumb)}" alt="${escapeHtml(item.shortTitle || item.title)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="news-thumb-fallback ${fallbackTheme}" style="display:none;"><span>${fallbackLabel}</span></div>`
-    : `<div class="news-thumb-fallback ${fallbackTheme}"><span>${fallbackLabel}</span></div>`;
+  const tierMeta = getTierBadgeMeta(item);
+  const cover = pickNewsCover(item);
+  const sourceDisplay = item.shortSource || item.source || '公开源';
+  const staleSuffix = item.stale ? ' · 缓存' : '';
   const sourceMeta = item.isLive
-    ? `${escapeHtml(item.shortSource || '公开源')} · ${escapeHtml(item.timeLabel)}`
+    ? `${escapeHtml(sourceDisplay)} · ${escapeHtml(item.timeLabel)}${staleSuffix}`
     : `${item.sourceCount} 个信源 · ${escapeHtml(item.timeLabel)}`;
   const actionBtn = item.sourceUrl
     ? `<button type="button" class="read-btn home-open-origin-btn" data-home-url="${escapeHtml(item.sourceUrl)}">原文 ↗</button>`
     : `<span class="read-btn">细读原文</span>`;
+  const sameTopicHtml = renderSameTopicHtml(item, { compact: true });
 
   return `
     <article class="news-item" data-report-id="${escapeHtml(item.id)}">
-      <div class="news-thumb-wrap">
-        ${thumbInner}
-        <span class="thumb-tag-top">${escapeHtml(item.badgeTop)}</span>
-        <span class="thumb-tag-bottom">${escapeHtml(item.badgeBottom)}</span>
+      <div class="news-thumb-wrap is-cover">
+        <img src="${escapeHtml(cover)}" alt="" loading="lazy" />
+        <span class="cover-label">配图</span>
+        ${item.thumb ? `<img class="news-original" src="${escapeHtml(item.thumb)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : ''}
       </div>
       <div class="news-body">
         <div>
-          <div class="news-title">${escapeHtml(item.shortTitle || item.title)}</div>
-          <span class="news-rank-tag">${escapeHtml(item.rankTag)}</span>
+          <div class="news-title">${escapeHtml(item.title)}</div>
+          <span class="news-rank-tag">${escapeHtml(item.isLive ? item.sourceTierLabel || tierMeta.label : item.rankTag)}</span>
+          ${sameTopicHtml}
         </div>
         <div class="news-footer">
           <div class="source-group">
@@ -128,6 +197,12 @@ function renderHomeNewsItemHtml(item) {
         </div>
       </div>
     </article>`;
+}
+
+function renderStoryThumbnail(item, className) {
+  const cover = pickNewsCover(item);
+  return `<img class="${className}" src="${escapeHtml(item.thumb || cover)}"
+    data-story-cover="${escapeHtml(cover)}" alt="${item.thumb ? '' : '配图'}" referrerpolicy="no-referrer" />`;
 }
 
 function renderFavCardHtml(item, folderName) {
@@ -150,7 +225,7 @@ function renderFavCardHtml(item, folderName) {
         </div>
       </div>
       <div class="card-thumb-wrap">
-        <img class="card-thumb-img" src="${escapeHtml(item.thumb)}" alt="" />
+        ${renderStoryThumbnail(item, 'card-thumb-img')}
       </div>
     </article>`;
 }
@@ -279,7 +354,15 @@ function bindHome(root, ctx) {
   let sourceLinkBar = null;
   let homeLiveBar = null;
   let homeMoreBtn = null;
-  let homeFeedState = { loading: true, items: [], sources: [], fallback: false, expanded: false, reqSeq: 0 };
+  let homeFeedState = {
+    loading: true,
+    items: [],
+    sources: [],
+    authorityMeta: null,
+    fallback: false,
+    expanded: false,
+    reqSeq: 0
+  };
 
   const ensureHomeLiveBar = () => {
     if (!newsList || !newsList.parentElement) return null;
@@ -304,8 +387,8 @@ function bindHome(root, ctx) {
     if (homeFeedState.loading) {
       if (bar) {
         bar.innerHTML = `
-          <span class="home-live-status"><span class="live-dot is-pulse"></span>正在拉取${curState.homeTab === 'right' ? '一手信源' : '今日简报'}（${escapeHtml(curState.homeCategory)}）…</span>
-          <span class="home-live-meta">免费公开源</span>`;
+          <span class="home-live-status"><span class="live-dot is-pulse"></span>正在加载${curState.homeTab === 'right' ? '一手信源库' : '今日简报'}（${escapeHtml(curState.homeCategory)}）…</span>
+          <span class="home-live-meta">${curState.homeTab === 'right' ? '官方优先 · 均衡展示' : '公开源'}</span>`;
       }
       newsList.innerHTML = `
         <div class="live-skeleton-list" style="padding:4px 0;">
@@ -317,26 +400,45 @@ function bindHome(root, ctx) {
       const displayItems = homeFeedState.fallback
         ? filterHomeItems(curState.homeCategory, curState.homeTab)
         : homeFeedState.items;
-      const okCount = homeFeedState.sources.filter((s) => s.status === 'ok').length;
+      const onlineSources = homeFeedState.sources.filter((s) => s.kind !== 'static');
+      const onlineOkCount = onlineSources.filter((s) => s.status === 'ok').length;
+      const hasAuthority = Boolean(homeFeedState.authorityMeta);
+      const authSummary = homeFeedState.authorityMeta?.summary;
+      const authTimeText = homeFeedState.authorityMeta?.generatedAt
+        ? formatCollectedTime(homeFeedState.authorityMeta.generatedAt)
+        : '';
 
       if (bar) {
         if (homeFeedState.fallback) {
           bar.innerHTML = `
-            <span class="home-live-status"><span class="live-dot is-warn"></span>实时源暂不可用，已回退本地演示数据</span>
+            <span class="home-live-status"><span class="live-dot is-warn"></span>公开源暂不可用，已回退本地演示数据</span>
             <button type="button" class="live-refresh-btn" data-home-refresh>重试</button>`;
+        } else if (curState.homeTab === 'right' && hasAuthority) {
+          const staleHint = authSummary?.staleSources > 0 ? ' · 含待更新' : '';
+          const statusCopy = `目录 ${authTimeText} · 在线 ${onlineOkCount}/${onlineSources.length} · ${displayItems.length} 条${staleHint}`;
+          bar.innerHTML = `
+            <span class="home-live-status"><span class="live-dot${authSummary?.staleSources > 0 ? ' is-warn' : ''}"></span>${escapeHtml(statusCopy)}</span>
+            <button type="button" class="live-refresh-btn" data-home-refresh>刷新</button>`;
         } else {
           bar.innerHTML = `
-            <span class="home-live-status"><span class="live-dot"></span>实时公开源 · 共 ${displayItems.length} 条（${okCount}/${homeFeedState.sources.length} 源在线）</span>
+            <span class="home-live-status"><span class="live-dot"></span>公开在线源 · 共 ${displayItems.length} 条（${onlineOkCount}/${onlineSources.length || homeFeedState.sources.length} 源在线）</span>
             <button type="button" class="live-refresh-btn" data-home-refresh>刷新</button>`;
         }
         bar.querySelector('[data-home-refresh]')?.addEventListener('click', () => loadHomeFeed(true));
       }
 
       if (!displayItems.length) {
-        newsList.innerHTML = `<div style="padding:20px 10px;text-align:center;color:#7C8782;font-size:12.5px;">该分类下暂未拉取到最新公开资讯，点击右上角「刷新」或切换「全部」查看</div>`;
+        newsList.innerHTML = `<div style="padding:20px 10px;text-align:center;color:#7C8782;font-size:12.5px;">该分类下暂未匹配到公开信源条目，点击右上角「刷新」或切换「全部」查看</div>`;
       } else {
         const visible = homeFeedState.expanded ? displayItems : displayItems.slice(0, 6);
         newsList.innerHTML = visible.map(renderHomeNewsItemHtml).join('');
+        newsList.querySelectorAll('.news-original').forEach(img => {
+          const showOriginal = () => {
+            if (img.naturalWidth) img.parentElement?.classList.remove('is-cover');
+          };
+          if (img.complete) showOriginal();
+          else img.addEventListener('load', showOriginal, { once: true });
+        });
         newsList.querySelectorAll('.news-item').forEach((card) => {
           card.addEventListener('click', () => {
             ctx.navigate('report-detail', { id: card.dataset.reportId });
@@ -351,14 +453,15 @@ function bindHome(root, ctx) {
             }
           });
         });
+        bindCrossUrlButtons(newsList, ctx);
 
         if (displayItems.length > 6 && newsList.parentElement) {
           homeMoreBtn = document.createElement('button');
           homeMoreBtn.type = 'button';
           homeMoreBtn.className = 'home-live-more-btn';
           homeMoreBtn.textContent = homeFeedState.expanded
-            ? '收起部分资讯'
-            : `展开更多（还有 ${displayItems.length - 6} 条实时资讯）`;
+            ? '收起部分条目'
+            : `展开更多（还有 ${displayItems.length - 6} 条信源条目）`;
           homeMoreBtn.addEventListener('click', () => {
             homeFeedState.expanded = !homeFeedState.expanded;
             renderHomeStatusAndList();
@@ -371,8 +474,8 @@ function bindHome(root, ctx) {
     if (modBody) {
       if (!sourceLinkBar) {
         sourceLinkBar = document.createElement('div');
-        sourceLinkBar.style.cssText = 'display:none;margin-top:10px;padding:9px 12px;border-radius:12px;background:#ECFDF5;color:#059669;font-size:12px;font-weight:700;align-items:center;justify-content:space-between;cursor:pointer;';
-        sourceLinkBar.innerHTML = '<span>已按海外一手原站与深度文章实时拉取</span><span>管理全部订阅信源 ›</span>';
+        sourceLinkBar.style.cssText = 'display:none;margin-top:10px;padding:9px 12px;border-radius:12px;background:#ECFDF5;color:#059669;font-size:12px;font-weight:700;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;';
+        sourceLinkBar.innerHTML = '<span>官方优先 · 公开目录与在线源</span><span style="flex-shrink:0;">查看信源 ›</span>';
         sourceLinkBar.addEventListener('click', () => ctx.navigate('source-manage'));
         modBody.appendChild(sourceLinkBar);
       }
@@ -397,6 +500,7 @@ function bindHome(root, ctx) {
       homeFeedState.loading = false;
       homeFeedState.items = res.items;
       homeFeedState.sources = res.sources;
+      homeFeedState.authorityMeta = res.authorityMeta || null;
       homeFeedState.fallback = Boolean(res.allFailed);
       renderHomeStatusAndList();
     } catch {
@@ -404,6 +508,7 @@ function bindHome(root, ctx) {
       homeFeedState.loading = false;
       homeFeedState.items = [];
       homeFeedState.sources = [];
+      homeFeedState.authorityMeta = null;
       homeFeedState.fallback = true;
       renderHomeStatusAndList();
     }
@@ -741,13 +846,14 @@ function bindSearchInput(root, ctx) {
   root.querySelector('.back-btn')?.addEventListener('click', () => ctx.goBack());
 
   let activeMode = ctx.route.params.mode === 'ai' ? 'ai' : 'all';
+  const initialQuery = String(ctx.route.params.q || '').trim();
   const modeTabs = root.querySelectorAll('.mode-tab');
   const input = root.querySelector('#searchInput');
 
   const syncModeUi = () => {
     modeTabs.forEach((t, idx) => t.classList.toggle('active', idx === (activeMode === 'ai' ? 1 : 0)));
     if (input) {
-      input.placeholder = activeMode === 'ai' ? '输入研究问题，AI 跨库综述回答...' : '猜你想搜：英伟达算力芯片';
+      input.placeholder = activeMode === 'ai' ? '输入你想了解的问题' : '输入关键词、公司或机构';
     }
   };
   syncModeUi();
@@ -756,48 +862,44 @@ function bindSearchInput(root, ctx) {
     tab.addEventListener('click', () => {
       activeMode = idx === 1 ? 'ai' : 'all';
       syncModeUi();
+      renderSuggests(input?.value);
     });
   });
 
   const goSearch = (q) => {
-    const query = String(q || '').trim() || 'AI 算力';
+    const raw = String(q || '').trim();
+    if (!raw) {
+      ctx.toast(activeMode === 'ai' ? '请输入想咨询的情报问题' : '请输入搜索关键词');
+      input?.focus();
+      return;
+    }
+    const query = raw;
     addSearchHistory(query);
     ctx.navigate('search-results', { q: query, mode: activeMode === 'ai' ? 'ai' : undefined });
   };
 
   const suggestList = root.querySelector('#suggestList');
   const feedbackWrap = suggestList?.querySelector('.feedback-wrap');
-  const defaultSuggests = [
-    'AI算力 芯片最新功耗对比',
-    'AI算力 租赁价格走势分析',
-    'AI算力 龙头股财报解读',
-    'AI算力 数据中心建设进度',
-    'AI算力 国产替代核心厂商',
-    'AI算力 液冷散热技术方案',
-    'AI算力 2026资本开支预测',
-    'AI算力 光模块需求爆发',
-    'AI算力 服务器供应链名单',
-    'AI算力 电力能源配套缺口',
-    'AI算力 头部云厂采购清单',
-    'AI算力 一手研报深度汇总'
-  ];
-
   const renderSuggests = (keyword) => {
     if (!suggestList) return;
     const q = String(keyword || '').trim();
-    const intelCandidates = getState().intelItems.map((i) => i.shortTitle || i.title);
-    const pool = [...new Set([...defaultSuggests, ...intelCandidates])];
-    const matched = q
-      ? pool.filter((s) => s.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
-      : defaultSuggests;
-    const rows = matched.length ? matched : [`${q} 一手研报汇总`, `${q} 供应链纪要核验`];
+    if (!q) {
+      const ai = activeMode === 'ai';
+      suggestList.innerHTML = '<div class="query-guide"><img src="assets/media/' +
+        (ai ? 'kk_verified.png' : 'kk_history.png') + '" alt=""><strong>' +
+        (ai ? '你想了解什么？' : '从一个关键词开始') + '</strong><p>' +
+        (ai ? '提交问题后，AI 会检索资料并标注来源。' : '输入公司、行业或事件，查找相关资讯。') +
+        '</p></div>';
+      return;
+    }
+    const rows = searchHints(q, getState().intelItems.map(item => item.title));
 
     const iconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA3AE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>`;
     const arrowSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B0B8C1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="17" x2="7" y2="7"/><polyline points="7 16 7 7 16 7"/></svg>`;
 
     const itemsHtml = rows
       .map((text) => {
-        const hlToken = q || 'AI算力';
+        const hlToken = q;
         const idx = text.toLowerCase().indexOf(hlToken.toLowerCase());
         let labelHtml = escapeHtml(text);
         if (idx >= 0) {
@@ -834,13 +936,23 @@ function bindSearchInput(root, ctx) {
     });
   };
 
-  renderSuggests('');
+  if (input && initialQuery) {
+    input.value = initialQuery;
+  }
+  renderSuggests(initialQuery);
 
   if (input) {
     input.focus();
+    if (initialQuery) {
+      try {
+        input.setSelectionRange(initialQuery.length, initialQuery.length);
+      } catch {
+        /* 忽略不支持选区的环境 */
+      }
+    }
     input.addEventListener('input', () => renderSuggests(input.value));
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         goSearch(input.value);
       }
@@ -848,11 +960,11 @@ function bindSearchInput(root, ctx) {
   }
 
   root.querySelector('.search-submit-btn')?.addEventListener('click', () => {
-    goSearch(input ? input.value : 'AI 算力');
+    goSearch(input?.value);
   });
 
   root.querySelector('.scan-btn')?.addEventListener('click', () => {
-    openScanMockSheet(ctx, {
+    openQrScanSheet(ctx, {
       onRecognized: (_id, label) => {
         if (input) {
           input.value = label;
@@ -867,11 +979,36 @@ function bindSearchInput(root, ctx) {
 }
 
 function bindSearchResults(root, ctx, isEmptyMode = false) {
-  const query = String(ctx.route.params.q || getState().lastSearchQuery || 'AI 算力').trim();
+  const query = String(ctx.route.params.q || '').trim();
+  if (!query && !isEmptyMode) {
+    ctx.navigate('search-input', { mode: ctx.route.params.mode }, { replace: true });
+    return;
+  }
   let activeMode = ctx.route.params.mode === 'ai' ? 'ai' : 'all';
+  const requestedTab = String(ctx.route.params.tab || '').trim();
   const input = root.querySelector('#searchInput');
   const clearBtn = root.querySelector('.search-clear-btn');
   const barRow = root.querySelector('.search-bar-row');
+
+  const aiState = {
+    status: 'idle', // 'idle' | 'waiting_live' | 'loading' | 'success' | 'empty_query' | 'empty_sources' | 'error'
+    result: null,
+    errorCode: '',
+    errorMsg: '',
+    retryable: true,
+    reqSeq: 0,
+    abortController: null,
+    lastLiveSeq: -1
+  };
+  let renderDeepSearchPanel = () => {};
+
+  function cancelAiRequest() {
+    aiState.reqSeq += 1;
+    if (aiState.abortController) {
+      aiState.abortController.abort();
+      aiState.abortController = null;
+    }
+  }
 
   if (barRow && !barRow.querySelector('.sr-back-btn')) {
     const backBtn = document.createElement('button');
@@ -879,12 +1016,29 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     backBtn.className = 'sr-back-btn';
     backBtn.setAttribute('aria-label', '返回上一页');
     backBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`;
-    backBtn.addEventListener('click', () => ctx.goBack());
+    backBtn.addEventListener('click', () => {
+      cancelAiRequest();
+      ctx.goBack();
+    });
     barRow.prepend(backBtn);
   }
 
   const navigateWithQuery = (nextQ) => {
-    const clean = String(nextQ || '').trim() || 'AI 算力';
+    const raw = String(nextQ || '').trim();
+    if (!raw && activeMode === 'ai') {
+      cancelAiRequest();
+      aiState.status = 'empty_query';
+      aiState.result = null;
+      aiState.errorCode = 'EMPTY_QUESTION';
+      aiState.errorMsg = '请输入想咨询的情报问题后再发起 AI 问答。';
+      renderDeepSearchPanel();
+      ctx.toast('请输入想咨询的情报问题');
+      input?.focus();
+      return;
+    }
+    if (!raw) { ctx.toast('请输入搜索关键词'); input?.focus(); return; }
+    const clean = raw;
+    cancelAiRequest();
     addSearchHistory(clean);
     ctx.navigate('search-results', { q: clean, mode: activeMode === 'ai' ? 'ai' : undefined });
   };
@@ -907,12 +1061,8 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
 
   if (clearBtn) {
     clearBtn.addEventListener('click', () => {
-      if (input) {
-        input.value = '';
-        input.style.width = '140px';
-        input.focus();
-      }
-      clearBtn.style.display = 'none';
+      cancelAiRequest();
+      ctx.navigate('search-input', { mode: activeMode });
     });
   }
 
@@ -921,7 +1071,8 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
   });
 
   root.querySelector('.filter-icons, .filter-funnel-wrap')?.addEventListener('click', () => {
-    ctx.navigate('search-filter', { q: query });
+    const currentQ = String(input?.value || '').trim() || query;
+    ctx.navigate('search-filter', { q: currentQ, mode: activeMode === 'ai' ? 'ai' : undefined });
   });
 
   root.querySelectorAll('.sub-pill').forEach((el) => {
@@ -930,22 +1081,56 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     el.addEventListener('click', () => {
       root.querySelectorAll('.sub-pill').forEach((t) => t.classList.remove('active'));
       el.classList.add('active');
-      navigateWithQuery(label === '全部' ? 'AI 算力' : label);
+      const base = ctx.route.params.base || query;
+      const next = label === '全部' ? base : label;
+      if (next === query) return;
+      cancelAiRequest();
+      ctx.navigate('search-results', { q: next, base, mode: activeMode });
     });
   });
 
   if (isEmptyMode) {
+    const emptyPrimaryTabs = [...root.querySelectorAll('.primary-tab')];
+    const validEmptyTabs = emptyPrimaryTabs.map((t) => t.textContent.trim());
+    let activeEmptyTab = validEmptyTabs.includes(requestedTab)
+      ? requestedTab
+      : root.querySelector('.primary-tab.active')?.textContent?.trim() || validEmptyTabs[0] || '综合';
+
+    const goRealSearchResults = ({ tab = activeEmptyTab, mode = activeMode } = {}) => {
+      const targetQ = String(input?.value || '').trim() || query;
+      addSearchHistory(targetQ);
+      ctx.navigate('search-results', {
+        q: targetQ,
+        tab: tab || undefined,
+        mode: mode === 'ai' ? 'ai' : undefined
+      });
+    };
+
     root.querySelectorAll('.mode-tab').forEach((el, idx) => {
       el.classList.toggle('active', idx === (activeMode === 'ai' ? 1 : 0));
       el.addEventListener('click', () => {
-        activeMode = idx === 1 ? 'ai' : 'all';
+        const nextMode = idx === 1 ? 'ai' : 'all';
+        activeMode = nextMode;
         root.querySelectorAll('.mode-tab').forEach((t, ti) => t.classList.toggle('active', ti === idx));
+        goRealSearchResults({ tab: activeEmptyTab, mode: nextMode });
       });
     });
+
+    emptyPrimaryTabs.forEach((el) => {
+      const tabLabel = el.textContent.trim();
+      el.classList.toggle('active', tabLabel === activeEmptyTab);
+      el.addEventListener('click', () => {
+        activeEmptyTab = tabLabel;
+        emptyPrimaryTabs.forEach((t) => t.classList.toggle('active', t === el));
+        goRealSearchResults({ tab: tabLabel, mode: activeMode });
+      });
+    });
+
     root.querySelector('.empty-cta-dark, .empty-cta-btn')?.addEventListener('click', () => {
-      addCustomSource(`${query} 专题追踪`);
-      ctx.toast(`已新建「${query}」主题追踪，将为您持续监测`);
-      ctx.navigate('source-manage');
+      const result = addTrackedKeyword(query);
+      ctx.toast(result.message);
+      ctx.navigate('reminder-settings');
+      document.getElementById('remTrackCard')?.scrollIntoView({block: 'start'});
     });
     return;
   }
@@ -991,9 +1176,21 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
   };
   renderRankList(matchedItems);
 
-  // 实时公开资讯检索区块（免费公开源直连，支持详情与一键打开原文）
-  let liveState = { loading: true, items: [], sources: [], allFailed: false, expanded: false, reqSeq: 0 };
-  let activePrimaryTab = '综合';
+  // 实时公开资讯检索区块（免费公开源直连，支持详情与一键打开原文，兼顾自然语言问题检索）
+  let liveState = {
+    loading: true,
+    items: [],
+    sources: [],
+    effectiveQuery: query,
+    isNaturalLanguage: false,
+    allFailed: false,
+    expanded: false,
+    reqSeq: 0,
+    promise: null
+  };
+  const primaryTabs = [...root.querySelectorAll('.primary-tab')];
+  const validPrimaryTabs = primaryTabs.map((t) => t.textContent.trim());
+  let activePrimaryTab = validPrimaryTabs.includes(requestedTab) ? requestedTab : '综合';
   let livePanel = null;
 
   const ensureLivePanel = () => {
@@ -1001,7 +1198,9 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     if (!livePanel) {
       livePanel = document.createElement('section');
       livePanel.className = 'live-search-panel';
-      feedFlow.prepend(livePanel);
+      const aiPanel = feedFlow.querySelector('.deepsearch-panel');
+      if (aiPanel) aiPanel.after(livePanel);
+      else feedFlow.prepend(livePanel);
     }
     return livePanel;
   };
@@ -1030,10 +1229,10 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         <div class="live-search-head">
           <div class="live-search-title-wrap">
             <span class="live-dot is-pulse"></span>
-            <strong class="live-search-title">实时公开资讯</strong>
+            <strong class="live-search-title">公开可信信源</strong>
             <span class="live-search-count">检索中…</span>
           </div>
-          <span class="live-search-sub">见闻文章 · 7×24快讯 · HN</span>
+          <span class="live-search-sub">官方目录 · 媒体 · 社区</span>
         </div>
         <div class="live-skeleton-list">
           <div class="live-skeleton-row"></div>
@@ -1043,7 +1242,9 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
       return;
     }
 
-    const okSources = liveState.sources.filter((s) => s.status === 'ok').length;
+    const staticSource = liveState.sources.find((s) => s.kind === 'static');
+    const onlineSources = liveState.sources.filter((s) => s.kind !== 'static');
+    const onlineOkSources = onlineSources.filter((s) => s.status === 'ok').length;
     const filtered = getFilteredLiveItems();
     const visible = liveState.expanded ? filtered : filtered.slice(0, 6);
 
@@ -1052,78 +1253,106 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         <div class="live-search-head">
           <div class="live-search-title-wrap">
             <span class="live-dot is-warn"></span>
-            <strong class="live-search-title">实时公开资讯</strong>
+            <strong class="live-search-title">公开可信信源</strong>
           </div>
           <button type="button" class="live-refresh-btn" data-live-retry>重试</button>
         </div>
         <div class="live-empty-box">
           暂未连上公开资讯源（可能处于离线状态或网络超时），下方仍可浏览本地演示情报。
         </div>`;
-      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => {
+        runLiveSearch(true);
+        if (activeMode === 'ai') triggerAiAsk({ refreshLive: false });
+      });
       return;
     }
 
     if (!filtered.length) {
+      const hintQuery =
+        liveState.effectiveQuery && liveState.effectiveQuery !== query
+          ? `（核心词「${escapeHtml(liveState.effectiveQuery)}」）`
+          : '';
       panel.innerHTML = `
         <div class="live-search-head">
           <div class="live-search-title-wrap">
             <span class="live-dot"></span>
-            <strong class="live-search-title">实时公开资讯</strong>
+            <strong class="live-search-title">公开可信信源</strong>
             <span class="live-search-count">0 条</span>
           </div>
           <button type="button" class="live-refresh-btn" data-live-retry>刷新</button>
         </div>
         <div class="live-empty-box">
-          暂未在公开源中找到与「${escapeHtml(query)}」直接匹配的资讯，建议换一个更简短的关键词（如 OpenAI、英伟达、AI）。
+          暂未在公开源中找到与「${escapeHtml(query)}」${hintQuery}直接匹配的条目，建议换一个更简短的关键词（如 OpenAI、统计局、arXiv、AI）。
         </div>`;
-      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+      panel.querySelector('[data-live-retry]')?.addEventListener('click', () => {
+        runLiveSearch(true);
+        if (activeMode === 'ai') triggerAiAsk({ refreshLive: false });
+      });
       return;
     }
 
     const rowsHtml = visible
-      .map(
-        (item) => `
+      .map((item) => {
+        const tierMeta = getTierBadgeMeta(item);
+        const sourceLabel = item.shortSource || item.source || item.sourceHost || '公开信源';
+        const staleTag = item.stale ? '<span class="live-stale-pill">待更新</span>' : '';
+        const sameTopicHtml = renderSameTopicHtml(item);
+        const summaryHtml = item.isAuthorityFeed || item.summary === item.title
+          ? ''
+          : `<p class="live-news-summary">${escapeHtml(item.summary)}</p>`;
+        return `
           <article class="live-news-card" data-live-id="${escapeHtml(item.id)}">
             <div class="live-news-top">
-              <span class="live-tag ${item.liveProvider === 'hacker-news' ? 'is-intl' : item.liveProvider === 'wscn-live' ? 'is-flash' : ''}">${escapeHtml(item.liveTag)}</span>
-              <span class="live-meta">${escapeHtml(item.shortSource)} · ${escapeHtml(item.timeLabel)}</span>
+              <div class="live-tag-group">
+                <span class="live-tag ${tierMeta.cls}">${escapeHtml(item.sourceTierLabel || tierMeta.label)}</span>
+                ${staleTag}
+              </div>
+              <span class="live-meta">${escapeHtml(sourceLabel)} · ${escapeHtml(item.timeLabel)}</span>
             </div>
             <h4 class="live-news-title">${escapeHtml(item.title)}</h4>
-            <p class="live-news-summary">${escapeHtml(item.summary)}</p>
+            ${summaryHtml}
+            ${sameTopicHtml}
             <div class="live-news-foot">
               <span class="live-host">${escapeHtml(item.sourceHost || '公开信源')}</span>
               <div class="live-actions">
-                <button type="button" class="live-detail-btn" data-live-detail="${escapeHtml(item.id)}">详情</button>
-                <button type="button" class="live-open-btn" data-live-url="${escapeHtml(item.sourceUrl)}">原文 ↗</button>
+                <button type="button" class="live-detail-btn" data-live-detail="${escapeHtml(item.id)}">详情<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+                <button type="button" class="live-open-btn" data-live-url="${escapeHtml(item.sourceUrl)}">原文<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h14v-5M12 12 20 4m-7 0h7v7"/></svg></button>
               </div>
             </div>
-          </article>`
-      )
+          </article>`;
+      })
       .join('');
 
     const moreHtml =
       filtered.length > 6
         ? `<button type="button" class="live-more-btn" data-live-toggle>${
-            liveState.expanded ? '收起部分结果' : `展开全部 ${filtered.length} 条实时资讯`
+            liveState.expanded ? '收起部分结果' : `展开全部 ${filtered.length} 条信源结果`
           }</button>`
         : '';
+
+    const sourceStatusText = staticSource
+      ? `权威库(${staticSource.count}) + ${onlineOkSources}/${onlineSources.length} 在线`
+      : `${onlineOkSources}/${onlineSources.length} 源在线`;
 
     panel.innerHTML = `
       <div class="live-search-head">
         <div class="live-search-title-wrap">
           <span class="live-dot"></span>
-          <strong class="live-search-title">实时公开资讯</strong>
+          <strong class="live-search-title">公开可信信源</strong>
           <span class="live-search-count">共 ${filtered.length} 条</span>
         </div>
         <div class="live-head-right">
-          <span class="live-search-sub">${okSources}/${liveState.sources.length} 源在线</span>
+          <span class="live-search-sub">${escapeHtml(sourceStatusText)}</span>
           <button type="button" class="live-refresh-btn" data-live-retry>刷新</button>
         </div>
       </div>
       <div class="live-news-list">${rowsHtml}</div>
       ${moreHtml}`;
 
-    panel.querySelector('[data-live-retry]')?.addEventListener('click', () => runLiveSearch(true));
+    panel.querySelector('[data-live-retry]')?.addEventListener('click', () => {
+      runLiveSearch(true);
+      if (activeMode === 'ai') triggerAiAsk({ refreshLive: false });
+    });
     panel.querySelector('[data-live-toggle]')?.addEventListener('click', () => {
       liveState.expanded = !liveState.expanded;
       renderLivePanel();
@@ -1137,6 +1366,7 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         }
       });
     });
+    bindCrossUrlButtons(panel, ctx);
     panel.querySelectorAll('.live-news-card').forEach((card) => {
       card.addEventListener('click', () => {
         const reportId = card.getAttribute('data-live-id');
@@ -1152,84 +1382,341 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     });
   };
 
-  const runLiveSearch = async (force = false) => {
+  const runLiveSearch = (force = false) => {
     const seq = ++liveState.reqSeq;
     liveState.loading = true;
     renderLivePanel();
-    try {
-      const res = await searchLiveNews(query, { force });
-      if (seq !== liveState.reqSeq || !root.isConnected) return;
-      registerLiveIntelItems(res.items);
-      liveState.loading = false;
-      liveState.items = res.items;
-      liveState.sources = res.sources;
-      liveState.allFailed = Boolean(res.allFailed);
-      renderLivePanel();
-    } catch {
-      if (seq !== liveState.reqSeq || !root.isConnected) return;
-      liveState.loading = false;
-      liveState.items = [];
-      liveState.allFailed = true;
-      renderLivePanel();
-    }
+    const task = (async () => {
+      try {
+        const res = await searchLiveNews(query, { force });
+        if (seq !== liveState.reqSeq || !root.isConnected) return null;
+        registerLiveIntelItems(res.items);
+        liveState.loading = false;
+        liveState.items = res.items;
+        liveState.sources = res.sources;
+        liveState.effectiveQuery = res.effectiveQuery || query;
+        liveState.isNaturalLanguage = Boolean(res.isNaturalLanguage);
+        liveState.allFailed = Boolean(res.allFailed);
+        renderLivePanel();
+        return res;
+      } catch {
+        if (seq !== liveState.reqSeq || !root.isConnected) return null;
+        liveState.loading = false;
+        liveState.items = [];
+        liveState.allFailed = true;
+        renderLivePanel();
+        return null;
+      }
+    })();
+    liveState.promise = task;
+    return task;
   };
 
   runLiveSearch(false);
 
-  // AI 问情报 DeepSearch 综合答复面板
-  const syncDeepSearchPanel = () => {
+  // AI 问情报 DeepSearch 真实公开资料分析面板（仅用户主动进入/切换 AI 模式时请求）
+  renderDeepSearchPanel = () => {
     if (!feedFlow) return;
-    const existing = feedFlow.querySelector('.deepsearch-panel');
+    let panel = feedFlow.querySelector('.deepsearch-panel');
     if (activeMode !== 'ai') {
-      existing?.remove();
+      panel?.remove();
       return;
     }
-    if (existing) return;
-    const top = matchedItems.slice(0, 3);
-    const panel = document.createElement('section');
-    panel.className = 'deepsearch-panel';
+    if (!panel) {
+      panel = document.createElement('section');
+      panel.className = 'deepsearch-panel';
+      feedFlow.prepend(panel);
+    }
+
+    const queryMetaHtml =
+      liveState.effectiveQuery && liveState.effectiveQuery !== query
+        ? `<div class="deepsearch-submeta">已提炼公开检索词：「${escapeHtml(liveState.effectiveQuery)}」</div>`
+        : '';
+
+    if (aiState.status === 'waiting_live' || aiState.status === 'loading') {
+      const stageBadge = aiState.status === 'waiting_live' ? '检索公开源' : 'AI 分析中';
+      const stageDesc =
+        aiState.status === 'waiting_live'
+          ? '正在等待实时公开资讯检索完成，随后仅基于公开资料生成回答…'
+          : `已获取 ${selectPublicSources(liveState.items).length} 条实时公开资料，AI 正在提炼事实、推断与建议…`;
+      panel.innerHTML = `
+        <div class="deepsearch-head">
+          <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(query.slice(0, 26))}」</span>
+          <span class="deepsearch-badge">${stageBadge}</span>
+        </div>
+        ${queryMetaHtml}
+        <div class="deepsearch-status-note">
+          <span class="live-dot is-pulse"></span>
+          <span>${escapeHtml(stageDesc)}</span>
+        </div>
+        <div class="deepsearch-skeleton">
+          <div class="live-skeleton-row"></div>
+          <div class="live-skeleton-row"></div>
+        </div>`;
+      return;
+    }
+
+    if (aiState.status === 'empty_query' || aiState.status === 'empty_sources') {
+      const badge = aiState.status === 'empty_query' ? '待输入问题' : '暂无公开源';
+      const retryBtn =
+        aiState.status === 'empty_sources'
+          ? `<button type="button" class="deepsearch-action-btn" data-ai-retry-live>重新检索公开源</button>`
+          : '';
+      panel.innerHTML = `
+        <div class="deepsearch-head">
+          <span class="deepsearch-title">AI 问情报</span>
+          <span class="deepsearch-badge is-muted">${badge}</span>
+        </div>
+        ${queryMetaHtml}
+        <div class="deepsearch-empty-box">${escapeHtml(aiState.errorMsg)}</div>
+        ${retryBtn ? `<div class="deepsearch-foot-actions">${retryBtn}</div>` : ''}`;
+      panel.querySelector('[data-ai-retry-live]')?.addEventListener('click', () => {
+        triggerAiAsk({ refreshLive: true });
+      });
+      return;
+    }
+
+    if (aiState.status === 'error') {
+      const isLiveFail = aiState.errorCode === 'LIVE_FAILED';
+      const retryLabel = isLiveFail ? '重新检索并重试' : '重新生成';
+      panel.innerHTML = `
+        <div class="deepsearch-head">
+          <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(query.slice(0, 26))}」</span>
+          <span class="deepsearch-badge is-warn">暂未完成</span>
+        </div>
+        ${queryMetaHtml}
+        <div class="deepsearch-error-box">${escapeHtml(aiState.errorMsg || 'AI 服务暂时不可用，请稍后重试。')}</div>
+        ${
+          aiState.retryable
+            ? `<div class="deepsearch-foot-actions"><button type="button" class="deepsearch-action-btn" data-ai-retry>${retryLabel}</button></div>`
+            : ''
+        }`;
+      panel.querySelector('[data-ai-retry]')?.addEventListener('click', () => {
+        triggerAiAsk({ refreshLive: isLiveFail });
+      });
+      return;
+    }
+
+    if (aiState.status !== 'success' || !aiState.result) {
+      panel.innerHTML = `
+        <div class="deepsearch-head">
+          <span class="deepsearch-title">AI 问情报</span>
+          <span class="deepsearch-badge is-muted">就绪</span>
+        </div>
+        <div class="deepsearch-empty-box">点击下方按钮，基于当前实时公开资料生成分析回答。</div>
+        <div class="deepsearch-foot-actions"><button type="button" class="deepsearch-action-btn" data-ai-start>立即生成 AI 分析</button></div>`;
+      panel.querySelector('[data-ai-start]')?.addEventListener('click', () => triggerAiAsk({ refreshLive: false }));
+      return;
+    }
+
+    const res = aiState.result;
+    const totalSources = res.citations.length;
+    const citedCount = res.citedIndices.length || totalSources;
+    const hasStructured =
+      res.sections.facts.length > 0 || res.sections.inference.length > 0 || res.sections.advice.length > 0;
+
+    const renderSectionBlock = (label, cls, items) => {
+      if (!items.length) return '';
+      return `
+        <div class="deepsearch-sec">
+          <div class="deepsearch-sec-head"><span class="deepsearch-sec-tag ${cls}">${label}</span></div>
+          <ul class="deepsearch-sec-list">
+            ${items
+              .map((line) => `<li>${formatCitedTextHtml(line, totalSources)}</li>`)
+              .join('')}
+          </ul>
+        </div>`;
+    };
+
+    const bodyHtml = hasStructured
+      ? [
+          renderSectionBlock('事实', 'is-fact', res.sections.facts),
+          renderSectionBlock('推断', 'is-infer', res.sections.inference),
+          renderSectionBlock('建议', 'is-advice', res.sections.advice)
+        ].join('')
+      : `<div class="deepsearch-plain">${res.answer
+          .split('\n')
+          .filter((l) => l.trim())
+          .map((l) => `<p>${formatCitedTextHtml(l.trim(), totalSources)}</p>`)
+          .join('')}</div>`;
+
+    const sourcesHtml = res.citations
+      .map((src) => {
+        const safeHref = isSafeHttpUrl(src.url) ? src.url : '';
+        const citedBadge = src.cited ? '<span class="ai-src-cited">已引用</span>' : '';
+        const detailBtn = src.reportId
+          ? `<button type="button" class="ai-src-detail" data-ai-report-id="${escapeHtml(src.reportId)}">详情</button>`
+          : '';
+        const linkHtml = safeHref
+          ? `<a class="ai-source-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" data-ai-ext-url="${escapeHtml(safeHref)}">${escapeHtml(src.title)}</a>`
+          : `<span class="ai-source-title-text">${escapeHtml(src.title)}</span>`;
+        const metaText = [src.source, src.sourceTierLabel, src.publishedAt].filter(Boolean).join(' · ');
+        return `
+          <div class="ai-source-item" data-ai-source-idx="${src.index}">
+            <span class="ai-source-num">[${src.index}]</span>
+            <div class="ai-source-main">
+              <div class="ai-source-top">${linkHtml}</div>
+              <div class="ai-source-meta">
+                <span>${escapeHtml(metaText || '公开信源')}</span>
+                ${citedBadge}
+              </div>
+            </div>
+            <div class="ai-source-ops">
+              ${detailBtn}
+              ${
+                safeHref
+                  ? `<a class="ai-src-open" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" data-ai-ext-url="${escapeHtml(safeHref)}">原文 ↗</a>`
+                  : ''
+              }
+            </div>
+          </div>`;
+      })
+      .join('');
+
     panel.innerHTML = `
       <div class="deepsearch-head">
-        <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(query)}」跨库综述</span>
-        <span class="deepsearch-badge">DeepSearch 已引用 ${top.length} 份原件</span>
+        <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(res.question.slice(0, 24))}」</span>
+        <div class="deepsearch-head-right">
+          <span class="deepsearch-badge">引用 ${citedCount}/${totalSources} 公开源</span>
+          <button type="button" class="deepsearch-mini-btn" data-ai-rerun>重答</button>
+        </div>
       </div>
-      <div class="deepsearch-points">
-        ${top
-          .map(
-            (it, idx) =>
-              `<div><strong>${idx + 1}. ${escapeHtml(it.tagLabel || it.category)}：</strong>${escapeHtml(
-                (it.bullets && it.bullets[0]) || it.summary
-              )}</div>`
-          )
-          .join('')}
+      ${queryMetaHtml}
+      <div class="deepsearch-body">${bodyHtml}</div>
+      <div class="deepsearch-sources">
+        <div class="deepsearch-sources-title">可核验公开来源（点击直达原文）</div>
+        <div class="ai-source-list">${sourcesHtml}</div>
       </div>
-      <div class="deepsearch-cite-row">
-        ${top
-          .map(
-            (it) =>
-              `<button type="button" class="deepsearch-cite" data-report-id="${escapeHtml(it.id)}">引文：${escapeHtml(
-                it.shortSource || it.source
-              )} ›</button>`
-          )
-          .join('')}
-      </div>`;
-    panel.querySelectorAll('.deepsearch-cite').forEach((btn) => {
+      <div class="deepsearch-disclaimer">${escapeHtml(res.disclaimer)}</div>`;
+
+    panel.querySelector('[data-ai-rerun]')?.addEventListener('click', () => {
+      triggerAiAsk({ force: true });
+    });
+    panel.querySelectorAll('[data-cite-index]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        ctx.navigate('report-detail', { id: btn.getAttribute('data-report-id') });
+        const idx = btn.getAttribute('data-cite-index');
+        const target = panel.querySelector(`.ai-source-item[data-ai-source-idx="${idx}"]`);
+        if (target) {
+          panel.querySelectorAll('.ai-source-item.is-highlight').forEach((el) => el.classList.remove('is-highlight'));
+          target.classList.add('is-highlight');
+          target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+          window.setTimeout(() => target.classList.remove('is-highlight'), 1800);
+        }
       });
     });
-    feedFlow.prepend(panel);
+    panel.querySelectorAll('[data-ai-report-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const reportId = btn.getAttribute('data-ai-report-id');
+        if (reportId) ctx.navigate('report-detail', { id: reportId });
+      });
+    });
   };
+
+  async function triggerAiAsk({ refreshLive = false, force = false } = {}) {
+    if (activeMode !== 'ai' || !root.isConnected) return;
+    cancelAiRequest();
+    const seq = aiState.reqSeq;
+
+    const currentQuestion = String(query || '').trim();
+    if (!currentQuestion) {
+      aiState.status = 'empty_query';
+      aiState.result = null;
+      aiState.errorCode = 'EMPTY_QUESTION';
+      aiState.errorMsg = '请输入想咨询的情报问题。';
+      renderDeepSearchPanel();
+      return;
+    }
+
+    if (refreshLive || !liveState.promise) {
+      aiState.status = 'waiting_live';
+      aiState.result = null;
+      renderDeepSearchPanel();
+      runLiveSearch(refreshLive);
+    } else if (liveState.loading) {
+      aiState.status = 'waiting_live';
+      aiState.result = null;
+      renderDeepSearchPanel();
+    }
+
+    await liveState.promise;
+    if (seq !== aiState.reqSeq || activeMode !== 'ai' || !root.isConnected) return;
+
+    if (liveState.allFailed) {
+      aiState.status = 'error';
+      aiState.result = null;
+      aiState.errorCode = 'LIVE_FAILED';
+      aiState.errorMsg = '实时公开资讯源暂未连通，无法获取公开资料生成 AI 回答，请稍后重试。';
+      aiState.retryable = true;
+      renderDeepSearchPanel();
+      return;
+    }
+
+    const publicSources = selectPublicSources(liveState.items);
+    if (!publicSources.length) {
+      aiState.status = 'empty_sources';
+      aiState.result = null;
+      aiState.errorCode = 'NO_PUBLIC_SOURCES';
+      aiState.errorMsg = '暂未在公开源中找到与当前问题匹配的实时资料，为避免编造已暂停 AI 生成，请精简核心词后重试。';
+      aiState.retryable = true;
+      renderDeepSearchPanel();
+      return;
+    }
+
+    const controller = new AbortController();
+    aiState.abortController = controller;
+    aiState.status = 'loading';
+    aiState.errorCode = '';
+    aiState.errorMsg = '';
+    aiState.retryable = true;
+    renderDeepSearchPanel();
+
+    try {
+      const result = await askIntelAi({
+        force,
+        question: currentQuestion,
+        liveItems: liveState.items,
+        signal: controller.signal
+      });
+      if (seq !== aiState.reqSeq || activeMode !== 'ai' || !root.isConnected) return;
+      aiState.abortController = null;
+      aiState.status = 'success';
+      aiState.result = result;
+      aiState.lastLiveSeq = liveState.reqSeq;
+      renderDeepSearchPanel();
+    } catch (err) {
+      if (seq !== aiState.reqSeq || activeMode !== 'ai' || !root.isConnected) return;
+      aiState.abortController = null;
+      if (err?.code === 'ABORTED') return;
+      aiState.status = 'error';
+      aiState.result = null;
+      aiState.errorCode = err?.code || 'UPSTREAM_ERROR';
+      aiState.errorMsg = err?.message || 'AI 服务暂时不可用，请稍后重试。';
+      aiState.retryable = err?.retryable !== false;
+      renderDeepSearchPanel();
+    }
+  }
 
   root.querySelectorAll('.mode-tab').forEach((el, idx) => {
     el.classList.toggle('active', idx === (activeMode === 'ai' ? 1 : 0));
     el.addEventListener('click', () => {
-      activeMode = idx === 1 ? 'ai' : 'all';
+      const nextMode = idx === 1 ? 'ai' : 'all';
+      if (nextMode === activeMode) return;
+      activeMode = nextMode;
       root.querySelectorAll('.mode-tab').forEach((t, ti) => t.classList.toggle('active', ti === idx));
-      syncDeepSearchPanel();
+      if (activeMode === 'all') {
+        cancelAiRequest();
+        renderDeepSearchPanel();
+      } else if (aiState.status === 'success' && aiState.result && aiState.lastLiveSeq === liveState.reqSeq) {
+        renderDeepSearchPanel();
+      } else {
+        triggerAiAsk({ refreshLive: false });
+      }
     });
   });
-  syncDeepSearchPanel();
+
+  if (activeMode === 'ai') {
+    triggerAiAsk({ refreshLive: false });
+  }
 
   // 一级分类 Tab 真实切换各业务区块与内容
   const showVaneTabCard = (show) => {
@@ -1270,51 +1757,63 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     }
   };
 
-  root.querySelectorAll('.primary-tab').forEach((el) => {
-    el.addEventListener('click', () => {
-      root.querySelectorAll('.primary-tab').forEach((t) => t.classList.remove('active'));
-      el.classList.add('active');
-      el.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-      const tabLabel = el.textContent.trim();
-      activePrimaryTab = tabLabel;
-      renderLivePanel();
-      showVaneTabCard(tabLabel === '风向');
-      if (tabLabel === '综合') {
-        if (rankCard) rankCard.style.display = '';
-        if (dualGrid) dualGrid.style.display = '';
-        if (sourceCard) sourceCard.style.display = '';
-        if (topicCard) topicCard.style.display = '';
-        renderRankList(matchedItems);
-      } else if (tabLabel === '早八简报') {
-        if (rankCard) rankCard.style.display = '';
-        if (dualGrid) dualGrid.style.display = '';
-        if (sourceCard) sourceCard.style.display = 'none';
-        if (topicCard) topicCard.style.display = 'none';
-        renderRankList(matchedItems.filter((i) => i.isBrief));
-      } else if (tabLabel === '研报') {
-        if (rankCard) rankCard.style.display = '';
-        if (dualGrid) dualGrid.style.display = 'none';
-        if (sourceCard) sourceCard.style.display = 'none';
-        if (topicCard) topicCard.style.display = '';
-        renderRankList(matchedItems);
-      } else if (tabLabel === '信源') {
-        if (rankCard) rankCard.style.display = 'none';
-        if (dualGrid) dualGrid.style.display = 'none';
-        if (sourceCard) sourceCard.style.display = '';
-        if (topicCard) topicCard.style.display = 'none';
-      } else if (tabLabel === '风向') {
-        if (rankCard) rankCard.style.display = 'none';
-        if (dualGrid) dualGrid.style.display = 'none';
-        if (sourceCard) sourceCard.style.display = 'none';
-        if (topicCard) topicCard.style.display = 'none';
-      } else if (tabLabel === '专题') {
-        if (rankCard) rankCard.style.display = 'none';
-        if (dualGrid) dualGrid.style.display = '';
-        if (sourceCard) sourceCard.style.display = 'none';
-        if (topicCard) topicCard.style.display = '';
+  const applyPrimaryTab = (tabLabel, { scroll = false } = {}) => {
+    const resolved = validPrimaryTabs.includes(tabLabel) ? tabLabel : '综合';
+    activePrimaryTab = resolved;
+    primaryTabs.forEach((t) => {
+      const isMatch = t.textContent.trim() === resolved;
+      t.classList.toggle('active', isMatch);
+      if (isMatch && scroll) {
+        t.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
       }
     });
+    renderLivePanel();
+    showVaneTabCard(resolved === '风向');
+    if (resolved === '综合') {
+      if (rankCard) rankCard.style.display = '';
+      if (dualGrid) dualGrid.style.display = '';
+      if (sourceCard) sourceCard.style.display = '';
+      if (topicCard) topicCard.style.display = '';
+      renderRankList(matchedItems);
+    } else if (resolved === '早八简报') {
+      if (rankCard) rankCard.style.display = '';
+      if (dualGrid) dualGrid.style.display = '';
+      if (sourceCard) sourceCard.style.display = 'none';
+      if (topicCard) topicCard.style.display = 'none';
+      renderRankList(matchedItems.filter((i) => i.isBrief));
+    } else if (resolved === '研报') {
+      if (rankCard) rankCard.style.display = '';
+      if (dualGrid) dualGrid.style.display = 'none';
+      if (sourceCard) sourceCard.style.display = 'none';
+      if (topicCard) topicCard.style.display = '';
+      renderRankList(matchedItems);
+    } else if (resolved === '信源') {
+      if (rankCard) rankCard.style.display = 'none';
+      if (dualGrid) dualGrid.style.display = 'none';
+      if (sourceCard) sourceCard.style.display = '';
+      if (topicCard) topicCard.style.display = 'none';
+    } else if (resolved === '风向') {
+      if (rankCard) rankCard.style.display = 'none';
+      if (dualGrid) dualGrid.style.display = 'none';
+      if (sourceCard) sourceCard.style.display = 'none';
+      if (topicCard) topicCard.style.display = 'none';
+    } else if (resolved === '专题') {
+      if (rankCard) rankCard.style.display = 'none';
+      if (dualGrid) dualGrid.style.display = '';
+      if (sourceCard) sourceCard.style.display = 'none';
+      if (topicCard) topicCard.style.display = '';
+    }
+  };
+
+  primaryTabs.forEach((el) => {
+    el.addEventListener('click', () => {
+      applyPrimaryTab(el.textContent.trim(), { scroll: true });
+    });
   });
+
+  if (activePrimaryTab !== '综合') {
+    applyPrimaryTab(activePrimaryTab, { scroll: true });
+  }
 
   // 认证信源行点击 & 持久化订阅状态联动
   root.querySelectorAll('.user-row').forEach((row) => {
@@ -1933,7 +2432,7 @@ function bindProfile(root, ctx) {
   // 右上角 扫码 & 设置
   const topBtns = root.querySelectorAll('.icon-btn');
   topBtns[0]?.addEventListener('click', () => {
-    openScanMockSheet(ctx, {
+    openQrScanSheet(ctx, {
       onRecognized: (id) => ctx.navigate('report-detail', { id })
     });
   });
@@ -1994,9 +2493,28 @@ function bindProfile(root, ctx) {
 /* 5. 研报详情                                                          */
 /* ------------------------------------------------------------------ */
 
-function bindReportDetail(root, ctx) {
+async function bindReportDetail(root, ctx) {
   const id = ctx.route.params.id || 'intel-nvda-next';
-  const item = getReportById(id);
+  let item = resolveReportDetail(id);
+  if (!item && id.startsWith('auth-')) {
+    root.style.visibility = 'hidden';
+    const feed = await fetchAuthorityFeed();
+    if (!root.isConnected) return;
+    root.style.visibility = '';
+    registerLiveIntelItems(feed.items);
+    item = resolveReportDetail(id);
+  }
+  if (!item) {
+    root.innerHTML = `<section style="margin:48px 20px;text-align:center">
+      <h2>这条资讯暂时无法打开</h2>
+      <p style="margin:16px 0">本机没有这条记录，请重新搜索或查看最新目录。</p>
+      <button class="guda-primary-btn" type="button">去搜索</button>
+      <button class="guda-pill-btn" type="button">返回</button>
+    </section>`;
+    root.querySelector('.guda-primary-btn').onclick = () => ctx.navigate('search');
+    root.querySelector('.guda-pill-btn').onclick = () => ctx.goBack();
+    return;
+  }
   const st = getState();
   const sourceKey = item.shortSource || item.source;
 
@@ -2017,14 +2535,20 @@ function bindReportDetail(root, ctx) {
       navSourceImg.style.display = 'none';
     }
   }
-  if (tagSource) tagSource.textContent = item.isLive ? '实时公开源' : item.isSourceDoc ? '一手信源' : '深度简报';
+  if (tagSource) {
+    tagSource.textContent = item.sourceTierLabel || (item.isLive ? '公开信源' : item.isSourceDoc ? '一手信源' : '深度简报');
+  }
   if (tagTopic) tagTopic.textContent = item.category;
   if (tagVerify) {
-    tagVerify.textContent = item.isLive
-      ? `公开原文 · ${item.sourceHost || '外部链接'}`
-      : item.verified
-        ? `已交叉核验 · ${item.sourceCount || 3} 个信源`
-        : '待交叉核验';
+    tagVerify.textContent = item.isAuthorityFeed
+      ? item.stale
+        ? '静态索引 · 待更新'
+        : '静态索引 · 原文目录'
+      : item.isLive
+        ? `公开原文 · ${item.sourceHost || '外部链接'}`
+        : item.verified
+          ? `演示核验 · ${item.sourceCount || 3} 个信源`
+          : '待交叉核验';
   }
   if (titleEl) titleEl.textContent = item.title;
   if (metaSpans[0]) metaSpans[0].textContent = `${item.timeLabel} · ${item.readTime || '约需 4 分钟'}`;
@@ -2032,13 +2556,15 @@ function bindReportDetail(root, ctx) {
 
   const metaRowEl = root.querySelector('.meta-row');
   root.querySelector('.live-origin-banner')?.remove();
+  root.querySelector('.cross-check-detail-card')?.remove();
   if (item.sourceUrl && metaRowEl) {
+    const collectedInfo = item.fetchedAt ? ` · 采集于 ${formatCollectedTime(item.fetchedAt)}` : '';
     const banner = document.createElement('div');
     banner.className = 'live-origin-banner';
     banner.innerHTML = `
       <div class="live-origin-info">
-        <span class="live-origin-label">原始信源链接</span>
-        <span class="live-origin-url">${escapeHtml(item.sourceHost || item.sourceUrl)}</span>
+        <span class="live-origin-label">${escapeHtml(item.source || '原始信源链接')}${item.sourceTierLabel ? ` · ${escapeHtml(item.sourceTierLabel)}` : ''}</span>
+        <span class="live-origin-url">${escapeHtml((item.sourceHost || item.sourceUrl) + collectedInfo)}</span>
       </div>
       <button type="button" class="live-origin-btn">打开原文 ↗</button>`;
     banner.querySelector('.live-origin-btn')?.addEventListener('click', () => {
@@ -2047,11 +2573,47 @@ function bindReportDetail(root, ctx) {
       }
     });
     metaRowEl.insertAdjacentElement('afterend', banner);
+
+    if (Array.isArray(item.sameTopicSources) && item.sameTopicSources.length > 0) {
+      const ccCard = document.createElement('div');
+      ccCard.className = 'cross-check-detail-card';
+      ccCard.innerHTML = `
+        <div class="cross-check-detail-head">
+          <strong>同题对照（${item.sameTopicSources.length} 个独立来源）</strong>
+          <span>仅作对照，非事实已核验</span>
+        </div>
+        <div class="cross-check-detail-list">
+          ${item.sameTopicSources
+            .map(
+              (p) => `
+                <div class="cross-check-detail-row">
+                  <div class="cross-check-detail-meta">
+                    <span class="cross-check-detail-src">${escapeHtml(p.fullSourceName || p.sourceName)}</span>
+                    <span class="cross-check-detail-tier">${escapeHtml(p.tierLabel || '公开源')} · ${escapeHtml(p.host || '')}</span>
+                  </div>
+                  <button type="button" class="live-open-btn" data-cross-url="${escapeHtml(p.url)}">原文 ↗</button>
+                </div>`
+            )
+            .join('')}
+        </div>`;
+      bindCrossUrlButtons(ccCard, ctx);
+      banner.insertAdjacentElement('afterend', ccCard);
+    }
   }
 
   const bullets = item.bullets || [];
   const aiBadge = root.querySelector('.ai-badge');
-  if (aiBadge) aiBadge.textContent = `${bullets.length} 条核心结论`;
+  if (item.sourceUrl) {
+    root.querySelectorAll('.chart-box, .pro-lock-bar').forEach(el => el.remove());
+    const title = root.querySelector('.ai-title');
+    if (title) title.textContent = '来源说明';
+    aiBadge?.remove();
+    if (item.isAuthorityFeed) {
+      root.querySelectorAll('.sec-h, .metric-cell').forEach(el => el.closest('.card')?.remove());
+    }
+  } else if (aiBadge) {
+    aiBadge.textContent = `${bullets.length} 条核心结论`;
+  }
   const aiItems = root.querySelectorAll('.ai-item');
   aiItems.forEach((el, i) => {
     if (bullets[i]) {
@@ -2201,324 +2763,7 @@ function bindReportDetail(root, ctx) {
 /* ------------------------------------------------------------------ */
 
 function bindMorningBrief(root, ctx) {
-  const st = getState();
-  root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
-
-  const datePill = root.querySelector('.date-pill');
-  datePill?.addEventListener('click', () => ctx.navigate('reminder-settings'));
-
-  root.querySelector('.streak-pill')?.remove();
-
-  const playCircle = root.querySelector('.play-circle');
-  const ctrlTxts = root.querySelectorAll('.player-controls .ctrl-txt');
-  const speedBtn = ctrlTxts[0];
-  const timerBtn = ctrlTxts[1];
-  const progressTrack = root.querySelector('.progress-track');
-  const progressFill = root.querySelector('.progress-fill');
-  const timeSpans = root.querySelectorAll('.progress-times span');
-  const playerCoverImg = root.querySelector('.cover-wrap img');
-  const playerTitle = root.querySelector('.player-title');
-  const playerSub = root.querySelector('.player-sub');
-  const secTitle = root.querySelector('.sec-title');
-  const briefList = root.querySelector('.brief-list');
-
-  const playSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
-  const pauseSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
-
-  const BRIEF_DURATION_SEC = {
-    'intel-pboc-liquidity': 65,
-    'intel-nvda-next': 68,
-    'intel-eu-ev': 64,
-    'intel-cowos-hbm': 72,
-    'intel-claude-next': 62,
-    'intel-gemini-bf': 58,
-    'intel-foreign-flow': 66
-  };
-  let elapsedSec = 0;
-  let playing = false;
-  let speedIdx = 1;
-  const speeds = [
-    { label: '1.0x', rate: 1 },
-    { label: '1.25x', rate: 1.25 },
-    { label: '1.5x', rate: 1.5 },
-    { label: '2.0x', rate: 2 }
-  ];
-  let timerIdx = 0;
-  const timers = ['定时', '15分钟', '30分钟', '播完本集'];
-  let playInterval = null;
-  let activeBriefIdx = 0;
-
-  const dayPlans = {
-    '11.29': { pill: '11月29日 · 周日', ids: ['intel-cowos-hbm', 'intel-foreign-flow', 'intel-eu-ev'] },
-    '11.30': { pill: '11月30日 · 周一', ids: ['intel-eu-ev', 'intel-nvda-next', 'intel-gemini-bf'] },
-    '12.01': { pill: '12月01日 · 周二', ids: ['intel-claude-next', 'intel-cowos-hbm', 'intel-pboc-liquidity'] },
-    '12.02': { pill: '12月02日 · 周三', ids: ['intel-nvda-next', 'intel-eu-ev', 'intel-foreign-flow', 'intel-claude-next'] },
-    '今日': { pill: '12月03日 · 周四', ids: ['intel-pboc-liquidity', 'intel-nvda-next', 'intel-eu-ev', 'intel-claude-next'] }
-  };
-  let currentDay = '今日';
-
-  const getCurrentBriefItems = () => {
-    const plan = dayPlans[currentDay] || dayPlans['今日'];
-    return plan.ids.map((id) => getReportById(id));
-  };
-
-  const getItemDurationSec = (item, idx = 0) => {
-    if (item && Number.isFinite(BRIEF_DURATION_SEC[item.id])) {
-      return BRIEF_DURATION_SEC[item.id];
-    }
-    return 62 + (idx % 3);
-  };
-
-  const getCurrentTotalSec = () => {
-    const items = getCurrentBriefItems();
-    const cur = items[activeBriefIdx] || items[0];
-    return getItemDurationSec(cur, activeBriefIdx);
-  };
-
-  const syncProgressUi = () => {
-    const curTotalSec = Math.max(1, getCurrentTotalSec());
-    elapsedSec = Math.min(curTotalSec, Math.max(0, elapsedSec));
-    const pct = Math.min(100, Math.max(0, (elapsedSec / curTotalSec) * 100));
-    if (progressFill) progressFill.style.width = `${pct.toFixed(1)}%`;
-    if (timeSpans[0]) timeSpans[0].textContent = formatClock(elapsedSec);
-    if (timeSpans[1]) timeSpans[1].textContent = formatClock(curTotalSec);
-  };
-
-  const syncPlayUi = () => {
-    if (!playCircle) return;
-    playCircle.innerHTML = playing ? pauseSvg : playSvg;
-    playCircle.style.background = playing ? '#0E9F4B' : '';
-    playCircle.setAttribute('aria-label', playing ? '暂停语音' : '播放语音');
-  };
-
-  const stopTimer = () => {
-    if (playInterval) {
-      clearInterval(playInterval);
-      playInterval = null;
-    }
-  };
-
-  const startTimer = () => {
-    stopTimer();
-    playInterval = window.setInterval(() => {
-      if (!root.isConnected) {
-        stopTimer();
-        return;
-      }
-      if (!playing) return;
-      elapsedSec += speeds[speedIdx].rate;
-      const curTotalSec = getCurrentTotalSec();
-      if (elapsedSec >= curTotalSec) {
-        const items = getCurrentBriefItems();
-        if (activeBriefIdx < items.length - 1) {
-          activeBriefIdx += 1;
-          elapsedSec = 0;
-          renderBriefList();
-        } else {
-          elapsedSec = 0;
-          playing = false;
-          stopTimer();
-          syncPlayUi();
-          renderBriefList();
-          ctx.toast('本期早八语音已播报完毕');
-        }
-      }
-      syncProgressUi();
-    }, 1000);
-  };
-
-  const tagClassOf = (cat = '') => {
-    if (cat.includes('宏观')) return 'bt-amber';
-    if (cat.includes('新能源')) return 'bt-green';
-    if (cat.includes('大模型')) return 'bt-purple';
-    return 'bt-blue';
-  };
-
-  const renderBriefList = () => {
-    const items = getCurrentBriefItems();
-    const plan = dayPlans[currentDay] || dayPlans['今日'];
-    if (datePill) datePill.textContent = plan.pill;
-    if (secTitle) {
-      secTitle.textContent = `${currentDay === '今日' ? '今日' : currentDay}精简必读 (${items.length})`;
-    }
-    if (activeBriefIdx >= items.length) activeBriefIdx = 0;
-    const activeItem = items[activeBriefIdx];
-    if (activeItem) {
-      const curNum = String(activeBriefIdx + 1).padStart(2, '0');
-      const curName = activeItem.shortTitle || activeItem.title || '';
-      if (playerCoverImg) {
-        const nextSrc = activeItem.thumb || 'assets/media/icon_morning_3d.png';
-        if (playerCoverImg.getAttribute('src') !== nextSrc) {
-          playerCoverImg.style.opacity = '0.35';
-          playerCoverImg.setAttribute('src', nextSrc);
-          requestAnimationFrame(() => {
-            playerCoverImg.style.opacity = '1';
-          });
-        }
-        playerCoverImg.alt = curName;
-      }
-      if (playerTitle) {
-        playerTitle.textContent = `${curNum} ${curName}`;
-      }
-      if (playerSub) {
-        if (items.length > 1) {
-          const nextIdx = (activeBriefIdx + 1) % items.length;
-          const nextItem = items[nextIdx];
-          const nextNum = String(nextIdx + 1).padStart(2, '0');
-          playerSub.textContent = `下一条：${nextNum} ${nextItem.shortTitle || nextItem.title || ''}`;
-        } else {
-          playerSub.textContent = '已是今日最后一条简报';
-        }
-      }
-    }
-
-    if (!briefList) return;
-    briefList.innerHTML = items
-      .map((item, idx) => {
-        const isCur = idx === activeBriefIdx;
-        const num = String(idx + 1).padStart(2, '0');
-        return `
-          <div class="brief-card${isCur ? ' playing' : ''}" data-brief-idx="${idx}" data-report-id="${escapeHtml(item.id)}">
-            <div class="brief-top">
-              <div class="brief-idx"><span class="idx-box">${num}</span><span>${isCur ? (playing ? '播报中' : '当前选中') : '待播报'}</span></div>
-              <span class="brief-tag ${tagClassOf(item.tagLabel || item.category)}">${escapeHtml(item.tagLabel || item.category)}</span>
-            </div>
-            <div class="brief-title">${escapeHtml(item.shortTitle || item.title)}</div>
-            <div class="brief-desc">一句话要点：${escapeHtml(item.summary)}</div>
-            <div class="brief-foot">
-              <span>时长 ${formatClock(getItemDurationSec(item, idx))} · ${item.sourceCount || 3} 个信源</span>
-              <span class="foot-link">查看全文 &gt;</span>
-            </div>
-          </div>`;
-      })
-      .join('');
-
-    briefList.querySelectorAll('.brief-card').forEach((card) => {
-      const idx = Number(card.getAttribute('data-brief-idx'));
-      const reportId = card.getAttribute('data-report-id');
-      card.querySelector('.foot-link')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        ctx.navigate('report-detail', { id: reportId });
-      });
-      card.querySelector('.brief-top')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        activeBriefIdx = idx;
-        playing = true;
-        elapsedSec = 0;
-        syncPlayUi();
-        syncProgressUi();
-        startTimer();
-        renderBriefList();
-      });
-      card.addEventListener('click', () => {
-        if (idx !== activeBriefIdx) {
-          activeBriefIdx = idx;
-          elapsedSec = 0;
-          syncProgressUi();
-          renderBriefList();
-          return;
-        }
-        ctx.navigate('report-detail', { id: reportId });
-      });
-    });
-    syncProgressUi();
-  };
-
-  renderBriefList();
-  syncPlayUi();
-  syncProgressUi();
-
-  const focusMode = ctx.route?.params?.focus || '';
-  if (focusMode === 'list' || focusMode === 'player') {
-    requestAnimationFrame(() => {
-      if (focusMode === 'list') {
-        const listAnchor = root.querySelector('.sec-title') || briefList;
-        const firstCard = root.querySelector('.brief-list .brief-card') || briefList;
-        listAnchor?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (firstCard) {
-          firstCard.classList.add('guda-focus-pulse');
-          window.setTimeout(() => firstCard.classList.remove('guda-focus-pulse'), 1600);
-        }
-      } else {
-        const scroller = root.closest('.screen-root');
-        if (scroller) scroller.scrollTop = 0;
-        const playerCard = root.querySelector('.player-card');
-        if (playerCard) {
-          playerCard.classList.add('guda-focus-pulse');
-          window.setTimeout(() => playerCard.classList.remove('guda-focus-pulse'), 1600);
-        }
-      }
-    });
-  }
-
-  playCircle?.addEventListener('click', () => {
-    playing = !playing;
-    syncPlayUi();
-    if (playing) {
-      startTimer();
-      ctx.toast('正在播报早八速递语音合辑');
-    } else {
-      stopTimer();
-      ctx.toast('已暂停语音播报');
-    }
-    renderBriefList();
-  });
-
-  // 上一条 / 下一条控制按钮
-  const navCtrlSvgs = [...root.querySelectorAll('.player-controls > svg')];
-  navCtrlSvgs[0]?.addEventListener('click', () => {
-    const len = getCurrentBriefItems().length;
-    activeBriefIdx = (activeBriefIdx - 1 + len) % len;
-    elapsedSec = 0;
-    syncProgressUi();
-    renderBriefList();
-    ctx.toast(`已切换至第 0${activeBriefIdx + 1} 条简报`);
-  });
-  navCtrlSvgs[1]?.addEventListener('click', () => {
-    const len = getCurrentBriefItems().length;
-    activeBriefIdx = (activeBriefIdx + 1) % len;
-    elapsedSec = 0;
-    syncProgressUi();
-    renderBriefList();
-    ctx.toast(`已切换至第 0${activeBriefIdx + 1} 条简报`);
-  });
-
-  progressTrack?.addEventListener('click', (e) => {
-    const rect = progressTrack.getBoundingClientRect();
-    if (!rect.width) return;
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    elapsedSec = Math.round(ratio * getCurrentTotalSec());
-    syncProgressUi();
-  });
-
-  if (speedBtn) {
-    speedBtn.addEventListener('click', () => {
-      speedIdx = (speedIdx + 1) % speeds.length;
-      speedBtn.textContent = speeds[speedIdx].label;
-      ctx.toast(`播报倍速已切换为 ${speeds[speedIdx].label}`);
-    });
-  }
-  if (timerBtn) {
-    timerBtn.addEventListener('click', () => {
-      timerIdx = (timerIdx + 1) % timers.length;
-      timerBtn.textContent = timers[timerIdx];
-      timerBtn.classList.toggle('is-timer-on', timerIdx !== 0);
-      ctx.toast(timerIdx === 0 ? '已关闭定时关闭' : `已设置定时关闭：${timers[timerIdx]}`);
-    });
-  }
-
-  root.querySelectorAll('.date-strip .day-cell').forEach((cell) => {
-    cell.addEventListener('click', () => {
-      root.querySelectorAll('.date-strip .day-cell').forEach((c) => c.classList.remove('active'));
-      cell.classList.add('active');
-      currentDay = cell.textContent.trim();
-      activeBriefIdx = 0;
-      elapsedSec = 0;
-      syncProgressUi();
-      renderBriefList();
-      ctx.toast(`已切换至 ${currentDay} 早八简报`);
-    });
-  });
+  mountMorningBrief(root, ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2526,12 +2771,15 @@ function bindMorningBrief(root, ctx) {
 /* ------------------------------------------------------------------ */
 
 function bindSearchFilter(root, ctx) {
-  const query = String(ctx.route.params.q || 'AI 算力液冷').trim();
+  const query = String(ctx.route.params.q || '').trim();
+  const activeMode = ctx.route.params.mode === 'ai' ? 'ai' : 'all';
   const boxSpan = root.querySelector('.search-box span');
-  if (boxSpan) boxSpan.textContent = query;
+  if (boxSpan) boxSpan.textContent = query || '搜索全部资讯';
 
   root.querySelector('.back-btn')?.addEventListener('click', () => ctx.goBack());
-  root.querySelector('.search-box')?.addEventListener('click', () => ctx.navigate('search-input'));
+  root.querySelector('.search-box')?.addEventListener('click', () => {
+    ctx.navigate('search-input', { q: query, mode: activeMode === 'ai' ? 'ai' : undefined });
+  });
   root.querySelector('.sb-btn')?.addEventListener('click', () => ctx.navigate('folder-detail', { id: 'ai-chip' }));
 
   const contentEl = root.querySelector('.content');
@@ -2559,7 +2807,7 @@ function bindSearchFilter(root, ctx) {
   const rangeLabels = ['近7天 ▾', '近24小时 ▾', '近30天 ▾', '全部时间 ▾'];
 
   const allItems = getState().intelItems;
-  const matched = query === 'AI 算力液冷' ? allItems : searchIntel(query);
+  const matched = query ? searchIntel(query) : allItems;
   const baseItems = matched.length ? matched : allItems;
 
   const getChipFiltered = () => {
@@ -2614,14 +2862,14 @@ function bindSearchFilter(root, ctx) {
           <div class="result-card" data-report-id="${escapeHtml(item.id)}">
             <div class="rc-main">
               <div class="rc-meta">
-                <img class="rc-mini-av" src="${escapeHtml(item.sourceAvatar)}" alt="" />
+                ${item.sourceAvatar ? `<img class="rc-mini-av" src="${escapeHtml(item.sourceAvatar)}" alt="" />` : ''}
                 <span class="rc-badge ${badgeCls}">${escapeHtml(item.badgeBottom)}</span>
                 <span>${escapeHtml(item.shortSource || item.source)} · ${escapeHtml(item.timeLabel)}</span>
               </div>
               <div class="rc-title">${escapeHtml(item.shortTitle || item.title)}</div>
               <div class="rc-snippet">${escapeHtml(item.summary)}</div>
             </div>
-            <img class="rc-thumb" src="${escapeHtml(item.thumb)}" alt="" />
+            ${renderStoryThumbnail(item, 'rc-thumb')}
           </div>`;
       })
       .join('');
@@ -2837,11 +3085,11 @@ function bindFolderDetail(root, ctx) {
               <span class="item-tag ${tagCls}">${escapeHtml(cardTagLabel)}</span>
               <div class="item-title">${escapeHtml(item.shortTitle || item.title)}</div>
               <div class="item-meta">
-                <img class="mini-av" src="${escapeHtml(item.sourceAvatar)}" alt="" />
+                ${item.sourceAvatar ? `<img class="mini-av" src="${escapeHtml(item.sourceAvatar)}" alt="" />` : ''}
                 <span>${escapeHtml(item.shortSource || item.source)} · ${escapeHtml(item.timeLabel)}</span>
               </div>
             </div>
-            <img class="item-thumb" src="${escapeHtml(item.thumb)}" alt="" />
+            ${renderStoryThumbnail(item, 'item-thumb')}
           </div>`;
       })
       .join('');
@@ -3358,34 +3606,282 @@ function bindSourceManage(root, ctx) {
 
   const titleEl = root.querySelector('.nav-title');
   const groupCard = root.querySelector('.group-card');
-  const avatarColors = [
-    'linear-gradient(135deg,#059669,#047857)',
-    'linear-gradient(135deg,#2563EB,#1D4ED8)',
-    'linear-gradient(135deg,#1E293B,#0F172A)',
-    'linear-gradient(135deg,#4F46E5,#3730A3)'
-  ];
+  const labels = {
+    openai: ['模型', 'jade'], deepmind: ['科研', 'blue'], anthropic: ['安全', 'clay'],
+    'github-blog': ['开发', 'ink'], 'huggingface-blog': ['开源', 'amber'],
+    miit: ['工信', 'blue'], 'nbs-stats': ['统计', 'jade'],
+    'arxiv-cs-ai': ['论文', 'clay'], 'huggingface-papers': ['荐读', 'amber'],
+    SemiAnalysis: ['芯片', 'ink'], 中金电子组: ['研报', 'blue'], 硅谷观察社: ['硅谷', 'jade'],
+    极客前线: ['科技', 'amber'], 半导体产业台账: ['芯片', 'ink'], 出海供应链周刊: ['出海', 'blue']
+  };
+  const sourceMark = src => {
+    const [label, tone] = labels[src.id] || (Object.hasOwn(labels, src.name) ? labels[src.name] : ['自选', 'jade']);
+    return `<span class="source-mark tone-${tone}">${label}</span>`;
+  };
+
+  let authState = {
+    loading: true,
+    feed: null,
+    expandedIds: new Set(),
+    showAllItemIds: new Set()
+  };
 
   const syncCount = () => {
-    const count = getState().sources.filter((s) => s.subscribed).length;
-    if (titleEl) titleEl.textContent = `订阅信源管理 (${count})`;
+    const demoCount = getState().sources.filter((s) => s.subscribed).length;
+    const realCount = authState.feed?.sources?.length || 0;
+    if (titleEl) {
+      titleEl.textContent = realCount > 0 ? `信源管理 (${realCount})` : `信源管理 (${demoCount})`;
+    }
   };
+
+  // 在旧演示分组前注入真实权威信源区块，并清晰划分旧演示分组边界
+  let authSection = root.querySelector('.auth-source-section');
+  let demoDivider = root.querySelector('.demo-source-divider');
+  if (groupCard && groupCard.parentElement) {
+    groupCard.parentElement.querySelector('.sec-head')?.remove();
+    const localAdd = root.querySelector('.add-pill');
+    if (localAdd) localAdd.textContent = '+ 本地添加';
+    if (!authSection) {
+      authSection = document.createElement('section');
+      authSection.className = 'auth-source-section';
+      groupCard.parentElement.insertBefore(authSection, groupCard);
+    }
+    if (!demoDivider) {
+      demoDivider = document.createElement('div');
+      demoDivider.className = 'demo-source-divider';
+      demoDivider.innerHTML = `
+        <span class="demo-divider-title">本地演示订阅分组</span>
+        <span class="demo-divider-pill">静态演示 · 非真实采集</span>`;
+      groupCard.parentElement.insertBefore(demoDivider, groupCard);
+    }
+  }
+
+  const renderAuthoritySection = () => {
+    if (!authSection) return;
+    if (authState.loading) {
+      authSection.innerHTML = `
+        <div class="auth-summary-card">
+          <div class="auth-summary-top">
+            <div class="auth-summary-title-row">
+              <strong>公开信源目录</strong>
+              <span class="auth-mode-pill">静态索引</span>
+            </div>
+          </div>
+          <div class="auth-summary-meta">正在读取本地采集目录…</div>
+        </div>
+        <div class="live-skeleton-list">
+          <div class="live-skeleton-row"></div>
+          <div class="live-skeleton-row"></div>
+        </div>`;
+      return;
+    }
+
+    const feed = authState.feed;
+    if (!feed || !feed.available || !feed.sources.length) {
+      authSection.innerHTML = `
+        <div class="auth-summary-card">
+          <div class="auth-summary-top">
+            <div class="auth-summary-title-row">
+              <strong>公开信源目录</strong>
+              <span class="auth-mode-pill">静态索引</span>
+            </div>
+            <button type="button" class="live-refresh-btn" data-auth-reload>重新读取</button>
+          </div>
+          <div class="auth-summary-meta is-warn">暂未读取到采集目录（${escapeHtml(feed?.error || '尚未运行本地采集脚本')}）</div>
+          <div class="auth-summary-note">在本地执行 scripts/refresh-sources.mjs 生成 public/authority-feed.json 后，即可在此查看各真实信源最新条目并直达原文。</div>
+        </div>`;
+      authSection.querySelector('[data-auth-reload]')?.addEventListener('click', () => loadAuthoritySources(true));
+      syncCount();
+      return;
+    }
+
+    const { totalSources, okSources, staleSources, failedSources, totalItems } = feed.summary;
+    const genTime = formatCollectedTime(feed.generatedAt);
+    const statusParts = [`${okSources}/${totalSources} 正常`];
+    if (staleSources > 0) statusParts.push(`${staleSources} 待更新`);
+    if (failedSources > 0) statusParts.push(`${failedSources} 失败`);
+
+    const cardsHtml = feed.sources
+      .map((src) => {
+        const isExpanded = authState.expandedIds.has(src.id);
+        const showAll = authState.showAllItemIds.has(src.id);
+        const tierCls =
+          src.tier === 'official' ? 'is-official' : src.tier === 'preprint' ? 'is-preprint' : 'is-intl';
+        const statusMeta =
+          src.status === 'ok'
+            ? { cls: 'is-ok', text: `正常 · ${src.itemCount}条` }
+            : src.status === 'stale'
+              ? { cls: 'is-stale', text: `待更新 · ${src.itemCount}条` }
+              : { cls: 'is-error', text: '采集失败' };
+
+        const timeDesc =
+          src.status === 'ok'
+            ? `采集于 ${formatCollectedTime(src.fetchedAt)}`
+            : src.status === 'stale'
+              ? `上次成功 ${formatCollectedTime(src.lastSuccessAt)} · 待更新`
+              : `采集失败（${formatCollectedTime(src.fetchedAt)}）`;
+
+        let drawerHtml = '';
+        if (isExpanded) {
+          const visibleItems = showAll ? src.items : src.items.slice(0, 6);
+          const warnBanner =
+            src.status === 'stale'
+              ? `<div class="auth-src-alert is-stale">目录待更新，以下为上次成功采集的条目。</div>`
+              : src.status === 'error'
+                ? `<div class="auth-src-alert is-error">采集失败（${escapeHtml(src.error || '请求异常')}），暂无可用缓存条目。</div>`
+                : '';
+
+          const itemsHtml = visibleItems.length
+            ? visibleItems
+                .map(
+                  (it) => `
+                    <div class="auth-entry-row">
+                      <div class="auth-entry-main" data-auth-detail="${escapeHtml(it.id)}">
+                        <div class="auth-entry-title">${escapeHtml(it.title)}</div>
+                        <div class="auth-entry-meta">${escapeHtml(it.timeLabel)} · ${escapeHtml(it.sourceHost || '')}</div>
+                      </div>
+                      <button type="button" class="auth-entry-open" data-auth-url="${escapeHtml(it.sourceUrl)}">原文 ↗</button>
+                    </div>`
+                )
+                .join('')
+            : '<div class="auth-entry-empty">该来源暂无可展示条目</div>';
+
+          const moreItemsBtn =
+            src.items.length > 6
+              ? `<button type="button" class="auth-more-entries-btn" data-auth-more="${escapeHtml(src.id)}">${
+                  showAll ? '收起至前 6 条' : `展开全部 ${src.items.length} 条`
+                }</button>`
+              : '';
+
+          drawerHtml = `
+            <div class="auth-src-drawer">
+              <div class="auth-drawer-bar">
+                <span>最新条目（仅标题与原文链接，不转载正文）</span>
+                ${
+                  src.siteUrl
+                    ? `<button type="button" class="auth-site-btn" data-auth-url="${escapeHtml(src.siteUrl)}">源站 ↗</button>`
+                    : ''
+                }
+              </div>
+              ${warnBanner}
+              <div class="auth-entry-list">${itemsHtml}</div>
+              ${moreItemsBtn}
+            </div>`;
+        }
+
+        return `
+          <div class="auth-src-card ${isExpanded ? 'is-open' : ''}" data-auth-src-id="${escapeHtml(src.id)}">
+            <div class="auth-src-head" data-auth-toggle="${escapeHtml(src.id)}" role="button" tabindex="0" aria-expanded="${isExpanded}">
+              ${sourceMark(src)}
+              <div class="auth-src-info">
+                <div class="auth-src-name-row">
+                  <span class="auth-src-name">${escapeHtml(src.name)}</span>
+                  <span class="live-tag ${tierCls}">${escapeHtml(src.tierLabel)}</span>
+                  <span class="auth-status-pill ${statusMeta.cls}">${escapeHtml(statusMeta.text)}</span>
+                </div>
+                <div class="auth-src-meta">${escapeHtml(timeDesc)}</div>
+              </div>
+              <span class="auth-src-chevron">${isExpanded ? '收起 ▴' : '条目 ▾'}</span>
+            </div>
+            ${drawerHtml}
+          </div>`;
+      })
+      .join('');
+
+    authSection.innerHTML = `
+      <div class="auth-summary-card">
+        <div class="auth-summary-top">
+          <div class="auth-summary-title-row">
+            <strong>公开信源目录</strong>
+            <span class="auth-mode-pill">静态索引</span>
+          </div>
+          <button type="button" class="live-refresh-btn" data-auth-reload>重新读取</button>
+        </div>
+        <div class="auth-summary-meta">采集时间：${escapeHtml(genTime)} · ${escapeHtml(statusParts.join(' / '))} · 共 ${totalItems} 条</div>
+        <div class="auth-summary-note">展开信源查看原文。同题对照仅供参考，内容未经独立核验。</div>
+      </div>
+      <div class="auth-src-list">${cardsHtml}</div>`;
+
+    authSection.querySelector('[data-auth-reload]')?.addEventListener('click', () => loadAuthoritySources(true));
+    authSection.querySelectorAll('[data-auth-toggle]').forEach((head) => {
+      head.addEventListener('click', () => {
+        const sid = head.getAttribute('data-auth-toggle');
+        if (!sid) return;
+        if (authState.expandedIds.has(sid)) {
+          authState.expandedIds.delete(sid);
+        } else {
+          authState.expandedIds.add(sid);
+        }
+        renderAuthoritySection();
+      });
+    });
+    authSection.querySelectorAll('[data-auth-more]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute('data-auth-more');
+        if (!sid) return;
+        if (authState.showAllItemIds.has(sid)) authState.showAllItemIds.delete(sid);
+        else authState.showAllItemIds.add(sid);
+        renderAuthoritySection();
+      });
+    });
+    authSection.querySelectorAll('[data-auth-url]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const url = btn.getAttribute('data-auth-url');
+        if (!openExternalUrl(url)) {
+          ctx.toast('原文链接无效');
+        }
+      });
+    });
+    authSection.querySelectorAll('[data-auth-detail]').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const reportId = row.getAttribute('data-auth-detail');
+        if (reportId) ctx.navigate('report-detail', { id: reportId });
+      });
+    });
+
+    syncCount();
+  };
+
+  const loadAuthoritySources = async (force = false) => {
+    authState.loading = true;
+    renderAuthoritySection();
+    try {
+      const feed = await fetchAuthorityFeed({ force });
+      if (!root.isConnected) return;
+      if (feed?.available && Array.isArray(feed.items) && feed.items.length) {
+        registerLiveIntelItems(feed.items);
+      }
+      authState.loading = false;
+      authState.feed = feed;
+      renderAuthoritySection();
+    } catch {
+      if (!root.isConnected) return;
+      authState.loading = false;
+      authState.feed = null;
+      renderAuthoritySection();
+    }
+  };
+
+  loadAuthoritySources(false);
 
   const renderSourcesList = () => {
     if (!groupCard) return;
     const subscribedList = getState().sources.filter((s) => s.subscribed);
     if (!subscribedList.length) {
-      groupCard.innerHTML = `<div style="padding:20px;text-align:center;color:#6B7280;font-size:12.5px;">暂无已订阅信源，可在下方推荐中点击订阅或导入 RSS</div>`;
+      groupCard.innerHTML = `<div style="padding:20px;text-align:center;color:#6B7280;font-size:12.5px;">暂无已订阅演示信源，可在下方演示推荐中点击订阅或导入 RSS</div>`;
       syncCount();
       return;
     }
     groupCard.innerHTML = subscribedList
-      .map((src, idx) => {
+      .map((src) => {
         const badgeCls = getSourceBadgeClass(src.tag);
-        const char = escapeHtml((src.name || '源').slice(0, 1).toUpperCase());
         return `
           <div class="src-row" data-src-id="${escapeHtml(src.id)}">
             <div class="src-left">
-              <div class="src-svg-av" style="background:${avatarColors[idx % avatarColors.length]};color:#FFFFFF;font-size:13px;font-weight:800;">${char}</div>
+              ${sourceMark(src)}
               <div>
                 <div class="src-name">${escapeHtml(src.name)} <span class="src-badge ${badgeCls}">${escapeHtml(src.tag)}</span></div>
                 <div class="src-meta">${escapeHtml(src.morningPush ? src.desc : '已暂停早八推送')}</div>
@@ -3452,10 +3948,10 @@ function bindSourceManage(root, ctx) {
 
   root.querySelector('.add-pill')?.addEventListener('click', () => {
     ctx.openSheet({
-      title: '导入 RSS / 自定义信源',
+      title: '添加本地演示信源',
       bodyHtml: `
-        <input class="guda-input" id="rssNameInput" placeholder="输入机构名称或 RSS 源地址，如：TrendForce 集邦" />
-        <button type="button" class="guda-primary-btn" id="confirmRssBtn">添加并开启追踪</button>`,
+        <input class="guda-input" id="rssNameInput" placeholder="输入机构名称，仅保存在本机" />
+        <button type="button" class="guda-primary-btn" id="confirmRssBtn">添加到演示分组</button>`,
       onBind: (sheet) => {
         sheet.querySelector('#confirmRssBtn')?.addEventListener('click', () => {
           const val = sheet.querySelector('#rssNameInput')?.value;
@@ -3463,7 +3959,7 @@ function bindSourceManage(root, ctx) {
           if (added) {
             ctx.closeSheet();
             renderSourcesList();
-            ctx.toast(`已成功导入信源「${added.name}」`);
+            ctx.toast(`已在本机添加「${added.name}」`);
           } else {
             ctx.toast('请输入信源名称或链接');
           }
@@ -3482,69 +3978,188 @@ function bindSourceManage(root, ctx) {
 function bindReminderSettings(root, ctx) {
   root.querySelector('.nav-btn')?.addEventListener('click', () => ctx.goBack());
 
-  const rem = getState().reminders;
-  root.querySelector('.perm-badge')?.addEventListener('click', () => {
+  const permBadge = root.querySelector('.perm-badge');
+  const timeNum = root.querySelector('.time-num');
+  const timeBig = root.querySelector('.time-big');
+  const timeSubtitle = root.querySelector('.tc-sub');
+  const reminderTitle = root.querySelector('.tc-title');
+  if (reminderTitle) reminderTitle.textContent = '每日简报提醒';
+  const rowLabels = root.querySelectorAll('.set-row .set-name');
+  const rowHints = root.querySelectorAll('.set-row .set-desc');
+  if (rowLabels[0]) rowLabels[0].textContent = '追踪动态提醒';
+  if (rowHints[0]) rowHints[0].textContent = '简报送达时，另列最多 3 条专题更新';
+  if (rowHints[1]) rowHints[1].textContent = '仅保存偏好，尚未接入实时核验结果';
+  const valArrows = root.querySelectorAll('.val-arrow');
+
+  // 1. 注入运行状态与免打扰冲突提示条（不修改原模板文件）
+  const statusBanner = document.createElement('div');
+  statusBanner.className = 'rem-runtime-banner';
+  statusBanner.id = 'remRuntimeBanner';
+  const timeCardHost = timeBig?.closest('.time-card, .hero-card, .card, .group-card') || timeBig?.parentElement;
+  if (timeCardHost && timeCardHost.parentElement) {
+    timeCardHost.after(statusBanner);
+  } else {
+    root.appendChild(statusBanner);
+  }
+
+  const syncReminderStatusUi = () => {
+    const curRem = getState().reminders;
+    const browserStatus = reminderService.getBrowserNotificationStatus();
+    if (timeSubtitle) timeSubtitle.textContent = curRem.enabled
+      ? (curRem.frequency === '自定义' ? curRem.customDays.join('、') : curRem.frequency) + ' · 按设备本地时间提醒'
+      : '已暂停，时间和重复日期会保留';
+    if (timeNum) timeNum.textContent = curRem.time;
+    if (permBadge) {
+      if (!curRem.enabled) {
+        permBadge.textContent = '提醒已暂停';
+      } else if (browserStatus.enabled) {
+        permBadge.textContent = '站内 + 桌面通知';
+      } else {
+        permBadge.textContent = '仅站内 · 运行中';
+      }
+    }
+
+    const conflict = getQuietHoursConflict(curRem.time, curRem.quietHours);
+    const nextDesc = describeNextReminder(curRem, new Date());
+    const hasPending = Boolean(curRem.pendingQuietDelivery);
+
+    statusBanner.classList.toggle('is-warn', Boolean(curRem.enabled && (conflict.conflict || hasPending)));
+    const lines = [];
+    if (!curRem.enabled) {
+      lines.push(`<strong>网页定时提醒已关闭</strong>`);
+      lines.push(`<div>开启后将按用户本地时钟在网页运行期间触发。</div>`);
+    } else if (conflict.conflict) {
+      lines.push(`<strong>免打扰时段冲突提示</strong>`);
+      lines.push(`<div>${escapeHtml(conflict.message)}</div>`);
+      lines.push(`<div class="rem-runtime-sub">下一次预计：${escapeHtml(nextDesc)}</div>`);
+    } else {
+      lines.push(`<strong>下次提醒 · ${escapeHtml(nextDesc)}</strong>`);
+    }
+    lines.push(
+      `<div class="rem-runtime-sub">请保持网页打开。后台休眠可能延迟提醒，关闭后无法推送。</div>`
+    );
+    statusBanner.innerHTML = lines.join('');
+  };
+
+  // 2. 顶部权限徽章弹窗：真实通道状态、主动选择浏览器通知权限、真实本地测试通知
+  const openNotifyChannelSheet = () => {
+    const curRem = getState().reminders;
+    const bs = reminderService.getBrowserNotificationStatus();
+    const toggleLabel = bs.enabled
+      ? '关闭浏览器通知'
+      : bs.supported
+        ? '开启浏览器通知'
+        : '当前浏览器不支持桌面通知';
+
     ctx.openSheet({
-      title: '系统通知与早八推送状态',
+      title: '通知设置',
       bodyHtml: `
         <div class="guda-kv-list">
-          <div class="guda-kv-row"><span>系统通知权限</span><strong style="color:#059669;">已允许横幅与声音</strong></div>
-          <div class="guda-kv-row"><span>每日简报准点送达</span><strong>${escapeHtml(rem.time)} · ${escapeHtml(rem.frequency)}</strong></div>
+          <div class="guda-kv-row"><span>当前提醒通道</span><strong style="color:#059669;">${escapeHtml(bs.enabled ? '站内 + 浏览器通知' : '仅站内提醒（默认）')}</strong></div>
+          <div class="guda-kv-row"><span>浏览器权限状态</span><strong>${escapeHtml(bs.permission === 'granted' ? '已授权' : bs.permission === 'denied' ? '已拦截' : bs.permission === 'unsupported' ? '不支持' : '未请求')}</strong></div>
+          <div class="guda-kv-row"><span>本地定时计划</span><strong>${escapeHtml(curRem.time)} · ${escapeHtml(curRem.frequency)}</strong></div>
         </div>
-        <button type="button" class="guda-primary-btn" id="sendTestPushBtn">发送一条演示预警测试</button>`,
+        <div class="rem-sheet-note">
+          提醒会保存在首页的消息中心。开启浏览器通知需要授权，关闭网页后无法定时推送。
+        </div>
+        <div class="rem-sheet-btn-row">
+          <button type="button" class="guda-secondary-btn" id="toggleBrowserNotiBtn" ${!bs.supported && !bs.enabled ? 'disabled' : ''}>${escapeHtml(toggleLabel)}</button>
+          <button type="button" class="guda-primary-btn" id="sendTestPushBtn">试发一条提醒</button>
+        </div>`,
       onBind: (sheet) => {
-        sheet.querySelector('#sendTestPushBtn')?.addEventListener('click', () => {
-          ctx.closeSheet();
-          ctx.toast('【早八测试】英伟达液冷招标占比升至 58%（本地演示送达）');
+        sheet.querySelector('#toggleBrowserNotiBtn')?.addEventListener('click', async () => {
+          const curStatus = reminderService.getBrowserNotificationStatus();
+          if (curStatus.enabled) {
+            const res = reminderService.disableBrowserNotification();
+            syncReminderStatusUi();
+            ctx.toast(res.message);
+            openNotifyChannelSheet();
+            return;
+          }
+          const res = await reminderService.requestBrowserNotificationPermission();
+          syncReminderStatusUi();
+          ctx.toast(res.message);
+          openNotifyChannelSheet();
+        });
+
+        sheet.querySelector('#sendTestPushBtn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '正在拉取公开源并发送测试…';
+          try {
+            const res = await reminderService.sendTestLocalNotification();
+            ctx.closeSheet();
+            syncReminderStatusUi();
+            ctx.toast(res.message);
+          } catch {
+            btn.disabled = false;
+            btn.textContent = '试发一条提醒';
+            ctx.toast('本地测试通知发送失败，请稍后重试');
+          }
         });
       }
     });
-  });
+  };
 
+  permBadge?.addEventListener('click', openNotifyChannelSheet);
+  statusBanner.addEventListener('reminder-update', syncReminderStatusUi);
+
+  // 3. 开关绑定（走防误触发配置更新）
+  const rem = getState().reminders;
   const toggles = root.querySelectorAll('.toggle');
   const keys = ['enabled', 'breakingPush', 'vanePush', 'autoPlayVoice'];
   toggles.forEach((tgl, idx) => {
     const k = keys[idx];
     if (!k) return;
     tgl.classList.toggle('off', !rem[k]);
-    tgl.addEventListener('click', () => {
+    const doToggle = () => {
       const next = !getState().reminders[k];
-      updateReminders({ [k]: next });
+      reminderService.applyReminderConfigChange({ [k]: next });
       tgl.classList.toggle('off', !next);
+      syncReminderStatusUi();
       ctx.toast(next ? '已开启提醒选项' : '已关闭该提醒选项');
+    };
+    const row = tgl.closest('.set-row');
+    if (row) {
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.toggle')) return;
+        doToggle();
+      });
+    }
+    tgl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      doToggle();
     });
   });
 
-  const timeNum = root.querySelector('.time-num');
+  // 4. 双列仿 iOS 时间滚轮底部面板（移除原固定 timeSlots 芯片）
   if (timeNum) timeNum.textContent = rem.time;
-  const timeSlots = ['07:00', '07:30', '08:00', '08:30', '09:00', '12:00', '20:00'];
-  root.querySelector('.time-big')?.addEventListener('click', () => {
-    const cur = getState().reminders.time;
-    ctx.openSheet({
-      title: '选择每日早八简报推送时间',
-      bodyHtml: `
-        <div class="guda-chip-grid" id="remTimeGrid">
-          ${timeSlots
-            .map(
-              (t) =>
-                `<button type="button" class="guda-chip-opt ${t === cur ? 'active' : ''}" data-time="${t}">${t}</button>`
-            )
-            .join('')}
-        </div>`,
-      onBind: (sheet) => {
-        sheet.querySelectorAll('[data-time]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const next = btn.getAttribute('data-time');
-            updateReminders({ time: next });
-            if (timeNum) timeNum.textContent = next;
-            ctx.closeSheet();
-            ctx.toast(`早八简报推送时间已调整为 ${next}`);
-          });
-        });
+  timeBig?.addEventListener('click', () => {
+    const curRem = getState().reminders;
+    openTimePickerSheet(ctx, {
+      title: '选择每日简报推送时间',
+      initialTime: curRem.time,
+      quietHours: curRem.quietHours,
+      onConfirm: (picked) => {
+        reminderService.applyReminderConfigChange({ time: picked.normalized });
+        if (timeNum) timeNum.textContent = picked.normalized;
+        syncReminderStatusUi();
+        const conflict = getQuietHoursConflict(picked.normalized, getState().reminders.quietHours);
+        if (picked.isMidnight24 && conflict.conflict) {
+          ctx.toast(`24 时已规范化为 ${picked.normalized}（免打扰内，将在 ${conflict.quietEnd} 补发）`);
+        } else if (picked.isMidnight24) {
+          ctx.toast(`24 时已规范化保存为 ${picked.normalized}`);
+        } else if (conflict.conflict) {
+          ctx.toast(`已设为 ${picked.normalized}（免打扰时段内，将在 ${conflict.quietEnd} 结束后补发）`);
+        } else {
+          ctx.toast(`每日提醒时间已更新为 ${picked.normalized}`);
+        }
       }
     });
   });
 
+  // 5. 推送频率（每天 / 仅工作日 / 自定义星期）
   root.querySelectorAll('.f-chip').forEach((chip) => {
     const label = chip.textContent.trim();
     chip.classList.toggle('active', label === rem.frequency);
@@ -3576,8 +4191,9 @@ function bindReminderSettings(root, ctx) {
                 ctx.toast('请至少选择 1 天');
                 return;
               }
-              updateReminders({ frequency: '自定义', customDays: picked });
+              reminderService.applyReminderConfigChange({ frequency: '自定义', customDays: picked });
               root.querySelectorAll('.f-chip').forEach((c) => c.classList.toggle('active', c === chip));
+              syncReminderStatusUi();
               ctx.closeSheet();
               ctx.toast(`已设置自定义推送：${picked.join('、')}`);
             });
@@ -3587,12 +4203,13 @@ function bindReminderSettings(root, ctx) {
       }
       root.querySelectorAll('.f-chip').forEach((c) => c.classList.remove('active'));
       chip.classList.add('active');
-      updateReminders({ frequency: label });
+      reminderService.applyReminderConfigChange({ frequency: label });
+      syncReminderStatusUi();
       ctx.toast(`推送频率已切换为「${label}」`);
     });
   });
 
-  const valArrows = root.querySelectorAll('.val-arrow');
+  // 6. 免打扰时段 & 摘要样式
   if (valArrows[0]) {
     valArrows[0].textContent = `${rem.quietHours} >`;
     valArrows[0].closest('.set-row')?.addEventListener('click', () => {
@@ -3608,10 +4225,16 @@ function bindReminderSettings(root, ctx) {
           sheet.querySelectorAll('[data-qh]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const next = btn.getAttribute('data-qh');
-              updateReminders({ quietHours: next });
+              reminderService.applyReminderConfigChange({ quietHours: next });
               valArrows[0].textContent = `${next} >`;
+              syncReminderStatusUi();
               ctx.closeSheet();
-              ctx.toast(`免打扰时段已更新为 ${next}`);
+              const conflict = getQuietHoursConflict(getState().reminders.time, next);
+              if (conflict.conflict) {
+                ctx.toast(`免打扰已更新为 ${next}（与当前提醒时间冲突，将在 ${conflict.quietEnd} 后补发）`);
+              } else {
+                ctx.toast(`免打扰时段已更新为 ${next}`);
+              }
             });
           });
         }
@@ -3624,7 +4247,7 @@ function bindReminderSettings(root, ctx) {
       const opts = ['详细摘要', '极简一句话', '仅标题提示'];
       const cur = getState().reminders.summaryStyle;
       ctx.openSheet({
-        title: '选择锁屏推送摘要样式',
+        title: '选择提醒摘要样式',
         bodyHtml: `
           <div class="guda-chip-grid">
             ${opts.map((o) => `<button type="button" class="guda-chip-opt ${o === cur ? 'active' : ''}" data-ss="${o}">${o}</button>`).join('')}
@@ -3636,13 +4259,230 @@ function bindReminderSettings(root, ctx) {
               updateReminders({ summaryStyle: next });
               valArrows[1].textContent = `${next} >`;
               ctx.closeSheet();
-              ctx.toast(`锁屏摘要样式：${next}`);
+              ctx.toast(`提醒摘要样式：${next}`);
             });
           });
         }
       });
     });
   }
+
+  // 7. 自定义关键词与已追更专题实时追踪模块
+  const trackCard = document.createElement('section');
+  trackCard.className = 'rem-track-card';
+  trackCard.id = 'remTrackCard';
+  trackCard.innerHTML = `
+    <div class="rem-track-head">
+      <div>
+        <div class="rem-track-title">自定义关键词与专题追踪</div>
+        <div class="rem-track-sub" id="remTrackMeta">到点汇总公开资讯</div>
+      </div>
+      <button type="button" class="rem-track-check-btn" id="remRunTrackBtn">查实时结果</button>
+    </div>
+    <form class="rem-track-form" id="remTrackForm">
+      <input
+        type="text"
+        class="rem-track-input"
+        id="remTrackInput"
+        maxlength="24"
+        placeholder="输入关键词，如英伟达"
+      />
+      <button type="submit" class="rem-track-add-btn">添加</button>
+    </form>
+    <div class="rem-suggest-row">
+      <span>快捷添加：</span>
+      <button type="button" class="rem-suggest-btn" data-suggest-kw="AI 算力">AI 算力</button>
+      <button type="button" class="rem-suggest-btn" data-suggest-kw="英伟达">英伟达</button>
+      <button type="button" class="rem-suggest-btn" data-suggest-kw="半导体">半导体</button>
+      <button type="button" class="rem-suggest-btn" data-suggest-kw="美联储">美联储</button>
+    </div>
+    <div class="rem-track-tags" id="remTrackTags"></div>
+    <div class="rem-results-list" id="remTrackResults"></div>`;
+
+  const lastAnchorCard =
+    valArrows[valArrows.length - 1]?.closest('.group-card, .card, .set-card') ||
+    valArrows[valArrows.length - 1]?.closest('.set-row')?.parentElement;
+  if (lastAnchorCard && lastAnchorCard.parentElement) {
+    lastAnchorCard.after(trackCard);
+  } else {
+    root.appendChild(trackCard);
+  }
+
+  const trackMetaEl = trackCard.querySelector('#remTrackMeta');
+  const trackTagsEl = trackCard.querySelector('#remTrackTags');
+  const trackResultsEl = trackCard.querySelector('#remTrackResults');
+  const trackInputEl = trackCard.querySelector('#remTrackInput');
+  const runTrackBtn = trackCard.querySelector('#remRunTrackBtn');
+
+  let liveTrackItems = reminderService.getLastLiveResults() || [];
+  let trackLoading = false;
+  let trackError = false;
+
+  const renderTrackingSection = () => {
+    const st = getState();
+    const keywords = Array.isArray(st.reminders?.trackedKeywords) ? st.reminders.trackedKeywords : [];
+    const targets = collectTrackedTargets(st);
+    liveTrackItems = liveTrackItems.filter(item => targets.some(t => t.query === item.matchedQuery));
+    const topicTargets = targets.filter((t) => t.sourceType === 'topic');
+
+    if (trackMetaEl) {
+      const checkInfo = st.reminders?.lastCheckSummary
+        ? `${st.reminders.lastCheckAt ? `${st.reminders.lastCheckAt} · ` : ''}${st.reminders.lastCheckSummary}`
+        : `已追踪 ${keywords.length} 个关键词 + ${topicTargets.length} 个已追更专题`;
+      trackMetaEl.textContent = checkInfo;
+    }
+
+    if (trackTagsEl) {
+      const kwHtml = keywords
+        .map(
+          (kw) => `
+          <span class="rem-kw-chip">
+            <span># ${escapeHtml(kw)}</span>
+            <button type="button" class="rem-kw-del" data-del-kw="${escapeHtml(kw)}" aria-label="移除 ${escapeHtml(kw)}">×</button>
+          </span>`
+        )
+        .join('');
+      const topicHtml = topicTargets
+        .map(
+          (tp) => `
+          <button type="button" class="rem-kw-chip is-topic" data-topic-search="${escapeHtml(tp.query)}">
+            专题：${escapeHtml(tp.label)}
+          </button>`
+        )
+        .join('');
+      trackTagsEl.innerHTML =
+        kwHtml || topicHtml
+          ? `${kwHtml}${topicHtml}`
+          : `<div class="rem-result-empty" style="width:100%;">尚未添加关键词，可在上方输入或点击快捷词开始追踪</div>`;
+
+      trackTagsEl.querySelectorAll('[data-del-kw]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kw = btn.getAttribute('data-del-kw');
+          const res = removeTrackedKeyword(kw);
+          if (res.ok) {
+            ctx.toast(`已移除追踪关键词「${kw}」`);
+            renderTrackingSection();
+          }
+        });
+      });
+
+      trackTagsEl.querySelectorAll('[data-topic-search]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const q = btn.getAttribute('data-topic-search');
+          if (!q) return;
+          addSearchHistory(q);
+          ctx.navigate('search-results', { q });
+        });
+      });
+    }
+
+    if (trackResultsEl) {
+      if (trackLoading) {
+        trackResultsEl.innerHTML = `<div class="rem-result-empty">正在从公开资讯源拉取实时匹配结果…</div>`;
+      } else if (trackError) {
+        trackResultsEl.innerHTML = `<div class="rem-result-empty">公开资讯源暂不可用，请稍后重试。</div>`;
+      } else if (!liveTrackItems.length) {
+        trackResultsEl.innerHTML = `<div class="rem-result-empty">到点自动整理追踪内容，也可以随时查看最新结果。</div>`;
+      } else {
+        trackResultsEl.innerHTML = liveTrackItems
+          .slice(0, 6)
+          .map(
+            (item, idx) => `
+            <button type="button" class="rem-result-item" data-track-idx="${idx}">
+              <div class="rem-result-top">
+                <span class="rem-result-badge">${escapeHtml(item.matchedTarget || '追踪命中')}</span>
+                <span>${escapeHtml(item.shortSource || item.source || '公开源')} · ${escapeHtml(item.timeLabel || '刚刚')}</span>
+              </div>
+              <div class="rem-result-title">${escapeHtml(item.shortTitle || item.title)}</div>
+            </button>`
+          )
+          .join('');
+
+        trackResultsEl.querySelectorAll('[data-track-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number.parseInt(btn.getAttribute('data-track-idx') || '', 10);
+            const item = liveTrackItems[idx];
+            if (!item) return;
+            registerLiveIntelItems([item]);
+            if (item.id) {
+              ctx.navigate('report-detail', { id: item.id });
+            } else if (item.matchedQuery) {
+              addSearchHistory(item.matchedQuery);
+              ctx.navigate('search-results', { q: item.matchedQuery });
+            }
+          });
+        });
+      }
+    }
+  };
+
+  const triggerLiveTrackFetch = async (force = true) => {
+    if (trackLoading) {
+      trackQueued = true;
+      return;
+    }
+    trackLoading = true;
+    trackError = false;
+    if (runTrackBtn) {
+      runTrackBtn.disabled = true;
+      runTrackBtn.textContent = '拉取中…';
+    }
+    renderTrackingSection();
+    try {
+      const res = await reminderService.runTrackedTopicsCheck({
+        force,
+        writeNotifications: false,
+        maxTopics: 5
+      });
+      liveTrackItems = res.items || [];
+      trackError = Boolean(res.allFailed);
+      ctx.toast(res.summary);
+    } catch {
+      trackError = true;
+      ctx.toast('实时拉取失败，请稍后重试');
+    } finally {
+      trackLoading = false;
+      if (runTrackBtn) {
+        runTrackBtn.disabled = false;
+        runTrackBtn.textContent = '查实时结果';
+      }
+      renderTrackingSection();
+      if (trackQueued && root.isConnected) {
+        trackQueued = false;
+        triggerLiveTrackFetch();
+      }
+    }
+  };
+
+  let trackQueued = false;
+  trackCard.querySelector('#remTrackForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = trackInputEl?.value || '';
+    const res = addTrackedKeyword(val);
+    ctx.toast(res.message);
+    if (res.ok && trackInputEl) {
+      trackInputEl.value = '';
+      renderTrackingSection();
+      triggerLiveTrackFetch(true);
+    }
+  });
+
+  trackCard.querySelectorAll('[data-suggest-kw]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kw = btn.getAttribute('data-suggest-kw') || '';
+      const res = addTrackedKeyword(kw);
+      ctx.toast(res.message);
+      if (res.ok) {
+        renderTrackingSection();
+        triggerLiveTrackFetch(true);
+      }
+    });
+  });
+
+  runTrackBtn?.addEventListener('click', () => triggerLiveTrackFetch(true));
+
+  syncReminderStatusUi();
+  renderTrackingSection();
 }
 
 /* ------------------------------------------------------------------ */
@@ -3899,6 +4739,20 @@ function bindLogin(root, ctx, mode) {
   if (mode === 'welcome') {
     root.querySelector('.top-feedback')?.addEventListener('click', () => ctx.navigate('survey-feedback'));
 
+    const st = getState();
+    const rem = st.reminders || {};
+    const sloganEl = root.querySelector('.brand-slogan');
+    if (sloganEl) {
+      if (rem.enabled) {
+        const freqPrefix =
+          rem.frequency === '仅工作日' ? '工作日' : rem.frequency === '自定义' ? '定时' : '每日';
+        sloganEl.textContent = `${freqPrefix} ${rem.time || '08:00'} · 逐条核验`;
+      } else {
+        sloganEl.textContent = '定时提醒已暂停 · 逐条核验';
+      }
+    }
+
+
     const agreeRow = root.querySelector('.agree-row');
     if (agreeRow && !agreeRow.querySelector('.welcome-agree-dot')) {
       const dot = document.createElement('span');
@@ -4102,39 +4956,6 @@ function bindLogin(root, ctx, mode) {
 /* ------------------------------------------------------------------ */
 /* 公共弹窗抽屉集合                                                    */
 /* ------------------------------------------------------------------ */
-
-function openScanMockSheet(ctx, { onRecognized } = {}) {
-  ctx.openSheet({
-    title: '扫码 / 识图搜情报',
-    bodyHtml: `
-      <div class="guda-scan-box">
-        <div class="guda-scan-frame"></div>
-        <span>将研报二维码或封面放入框内（演示取景框）</span>
-      </div>
-      <div style="font-size:12px;font-weight:700;color:#4B5563;">点击模拟识别样本：</div>
-      <div class="guda-noti-list">
-        <button type="button" class="guda-noti-item" data-scan-id="intel-nvda-next" data-scan-label="CoWoS 液冷">
-          <div class="guda-noti-top"><span>识别：英伟达液冷渗透率追踪研报</span><span style="color:#059669;font-size:11px;">直达 ›</span></div>
-          <div class="guda-noti-time">SemiAnalysis · 一手供应链原件</div>
-        </button>
-        <button type="button" class="guda-noti-item" data-scan-id="intel-pboc-liquidity" data-scan-label="央行流动性">
-          <div class="guda-noti-top"><span>识别：央行流动性工具落地固收纪要</span><span style="color:#059669;font-size:11px;">直达 ›</span></div>
-          <div class="guda-noti-time">中金宏观研究组 · 早八必读</div>
-        </button>
-      </div>`,
-    onBind: (sheet) => {
-      sheet.querySelectorAll('[data-scan-id]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-scan-id');
-          const label = btn.getAttribute('data-scan-label');
-          ctx.closeSheet();
-          ctx.toast(`已识别样本：${label}`);
-          onRecognized?.(id, label);
-        });
-      });
-    }
-  });
-}
 
 function openOfflineCacheSheet(ctx, onUpdated) {
   const renderSheetContent = () => {
@@ -5043,9 +5864,20 @@ function bindAboutGuda(root, ctx) {
     });
   });
   root.querySelector('#aboutResetBtn')?.addEventListener('click', () => {
-    resetDemoData();
-    ctx.toast('已恢复默认演示数据');
-    ctx.navigate('home', {}, { replace: true });
+    ctx.openSheet({
+      title: '恢复初始状态？',
+      bodyHtml: `<p>本机保存的收藏、笔记、搜索记录和提醒设置将被清除，无法撤销。</p>
+        <button class="guda-primary-btn" type="button" id="confirmLocalReset" style="background:#b42318;margin-top:16px">确认清除并重置</button>
+        <button class="guda-pill-btn" type="button" id="cancelLocalReset">取消</button>`,
+      onBind(sheet) {
+        sheet.querySelector('#cancelLocalReset').onclick = ctx.closeSheet;
+        sheet.querySelector('#confirmLocalReset').onclick = () => {
+          resetDemoData();
+          ctx.toast('已恢复默认演示数据');
+          ctx.navigate('home', {}, { replace: true });
+        };
+      }
+    });
   });
 }
 
@@ -6990,14 +7822,17 @@ function openNotificationsSheet(ctx, onChanged) {
         ${list
           .map(
             (n) => `
-          <button type="button" class="guda-noti-item ${n.unread ? 'is-unread' : ''}" data-noti-id="${escapeHtml(n.id)}" data-report-id="${escapeHtml(n.reportId)}">
+          <div class="guda-noti-item ${n.unread ? 'is-unread' : ''}" role="button" tabindex="0" data-noti-id="${escapeHtml(n.id)}">
             <div class="guda-noti-top">
               <span>${escapeHtml(n.title)}</span>
               ${n.unread ? '<span class="guda-noti-dot"></span>' : ''}
             </div>
             <div class="guda-noti-desc">${escapeHtml(n.desc)}</div>
-            <div class="guda-noti-time">${escapeHtml(n.time)}</div>
-          </button>`
+            <div class="guda-noti-time" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span>${escapeHtml(n.time)}</span>
+              ${n.query ? `<button type="button" class="guda-pill-btn" data-noti-query="${escapeHtml(n.query)}" style="padding:2px 8px;font-size:10.5px;">搜「${escapeHtml(n.query)}」</button>` : ''}
+            </div>
+          </div>`
           )
           .join('')}
       </div>`,
@@ -7009,12 +7844,50 @@ function openNotificationsSheet(ctx, onChanged) {
         onChanged?.();
         ctx.toast('已将全部通知标为已读');
       });
+      sheet.querySelectorAll('[data-noti-query]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const card = btn.closest('.guda-noti-item');
+          const nid = card?.getAttribute('data-noti-id');
+          if (nid) markNotificationRead(nid);
+          onChanged?.();
+          const q = btn.getAttribute('data-noti-query') || '';
+          ctx.closeSheet();
+          if (q) {
+            addSearchHistory(q);
+            ctx.navigate('search-results', { q });
+          }
+        });
+      });
       sheet.querySelectorAll('.guda-noti-item').forEach((item) => {
-        item.addEventListener('click', () => {
-          markNotificationRead(item.getAttribute('data-noti-id'));
+        const openItem = () => {
+          const nid = item.getAttribute('data-noti-id');
+          const target = getState().notifications.find((n) => n.id === nid);
+          if (nid) markNotificationRead(nid);
           onChanged?.();
           ctx.closeSheet();
-          ctx.navigate('report-detail', { id: item.getAttribute('data-report-id') });
+          if (target?.reportPayload && target.reportId) {
+            registerLiveIntelItems([target.reportPayload]);
+            ctx.navigate('report-detail', { id: target.reportId });
+            return;
+          }
+          if (target?.reportId) {
+            ctx.navigate('report-detail', { id: target.reportId });
+            return;
+          }
+          if (target?.query) {
+            addSearchHistory(target.query);
+            ctx.navigate('search-results', { q: target.query });
+            return;
+          }
+          ctx.navigate('reminder-settings');
+        };
+        item.addEventListener('click', openItem);
+        item.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openItem();
+          }
         });
       });
     }
@@ -7124,6 +7997,13 @@ export function resolveEffectivePageId(route) {
 }
 
 export function bindPageInteractions(effectivePageId, rootEl, ctx) {
+  rootEl.addEventListener('error', ({ target }) => {
+    const cover = target.dataset?.storyCover;
+    if (cover && target.getAttribute('src') !== cover) {
+      target.alt = '配图';
+      target.src = cover;
+    }
+  }, true);
   switch (effectivePageId) {
     case 'home':
       bindHome(rootEl, ctx);
@@ -7239,7 +8119,7 @@ export function bindPageInteractions(effectivePageId, rootEl, ctx) {
       break;
     case 'empty-network':
       rootEl.querySelector('.empty-cta-btn')?.addEventListener('click', () => {
-        ctx.toast('网络连接已恢复');
+        ctx.toast(navigator.onLine === false ? '当前离线，返回首页查看本地内容' : '正在重新加载首页');
         ctx.navigate('home');
       });
       break;

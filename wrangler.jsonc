@@ -1,0 +1,9 @@
+{
+  // 咕哒情报 AI 问情报 Cloudflare Worker 配置
+  "name": "guda-intel-ai",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-11-01",
+  "ai": {
+    "binding": "AI"
+  }
+}

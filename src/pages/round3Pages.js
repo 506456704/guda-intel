@@ -158,7 +158,7 @@ ${IP_SCOPE} .ip-sec-sub {
 }
 ${IP_SCOPE} .ip-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
 }
 ${IP_SCOPE} .ip-sector-card {

@@ -11,6 +11,8 @@ import { Capacitor } from '@capacitor/core';
 import { PAGE_TEMPLATES } from './pages/templates.js';
 import { CUSTOM_PAGE_TEMPLATES } from './pages/customPages.js';
 import { bindPageInteractions, resolveEffectivePageId } from './app/interactions.js';
+import { getUnreadNotificationCount } from './data/gudaStore.js';
+import { reminderService } from './services/reminderService.js';
 
 const ALL_PAGE_TEMPLATES = { ...PAGE_TEMPLATES, ...CUSTOM_PAGE_TEMPLATES };
 const VALID_ROUTES = new Set(Object.keys(ALL_PAGE_TEMPLATES));
@@ -30,6 +32,7 @@ document.head.appendChild(dynamicStyleEl);
 const runtime = {
   route: { name: DEFAULT_ROUTE, params: {} },
   stack: [],
+  historyDepth: 0,
   lastBackAt: 0
 };
 
@@ -294,28 +297,144 @@ function renderCurrentRoute() {
   });
 }
 
+function cloneRoute(route) {
+  return {
+    name: route?.name && VALID_ROUTES.has(route.name) ? route.name : DEFAULT_ROUTE,
+    params: { ...(route?.params || {}) }
+  };
+}
+
+function isSameRoute(a, b) {
+  if (!a || !b || a.name !== b.name) return false;
+  const entriesA = Object.entries(a.params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  const entriesB = Object.entries(b.params || {}).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  if (entriesA.length !== entriesB.length) return false;
+  const mapB = new Map(entriesB.map(([k, v]) => [k, String(v)]));
+  return entriesA.every(([k, v]) => mapB.get(k) === String(v));
+}
+
+function buildHistoryState(route, stack, depth) {
+  return {
+    __guda: true,
+    route: cloneRoute(route),
+    stack: stack.map(cloneRoute),
+    depth: Math.max(0, Math.min(depth, stack.length))
+  };
+}
+
+function replaceHistoryEntry(route, stack, depth) {
+  const hash = toHash(route);
+  const state = buildHistoryState(route, stack, depth);
+  try {
+    window.history.replaceState(state, '', hash);
+  } catch {
+    if (window.location.hash !== hash) {
+      window.location.hash = hash;
+    }
+  }
+}
+
+function pushHistoryEntry(route, stack, depth) {
+  const hash = toHash(route);
+  const state = buildHistoryState(route, stack, depth);
+  try {
+    if (window.location.hash !== hash) {
+      window.history.pushState(state, '', hash);
+    } else {
+      window.history.replaceState(state, '', hash);
+    }
+  } catch {
+    if (window.location.hash !== hash) {
+      window.location.hash = hash;
+    }
+  }
+}
+
+function syncFromLocation(historyState) {
+  const parsed = parseHash();
+  const state =
+    historyState && historyState.__guda
+      ? historyState
+      : window.history.state?.__guda
+        ? window.history.state
+        : null;
+
+  if (state && isSameRoute(state.route, parsed)) {
+    const nextStack = Array.isArray(state.stack) ? state.stack.map(cloneRoute).slice(-MAX_STACK) : [];
+    const nextDepth = Number.isInteger(state.depth)
+      ? Math.max(0, Math.min(state.depth, nextStack.length))
+      : nextStack.length;
+    const unchanged =
+      isSameRoute(runtime.route, parsed) &&
+      runtime.stack.length === nextStack.length &&
+      runtime.historyDepth === nextDepth;
+    runtime.route = parsed;
+    runtime.stack = nextStack;
+    runtime.historyDepth = nextDepth;
+    if (!unchanged) {
+      renderCurrentRoute();
+    }
+    return;
+  }
+
+  if (isSameRoute(runtime.route, parsed)) {
+    return;
+  }
+
+  let matchIdx = -1;
+  for (let i = runtime.stack.length - 1; i >= 0; i -= 1) {
+    if (isSameRoute(runtime.stack[i], parsed)) {
+      matchIdx = i;
+      break;
+    }
+  }
+  if (matchIdx < 0) {
+    for (let i = runtime.stack.length - 1; i >= 0; i -= 1) {
+      if (runtime.stack[i].name === parsed.name) {
+        matchIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (matchIdx >= 0) {
+    runtime.stack = runtime.stack.slice(0, matchIdx);
+    runtime.historyDepth = Math.min(runtime.historyDepth, runtime.stack.length);
+  } else if (parsed.name === DEFAULT_ROUTE) {
+    runtime.stack = [];
+    runtime.historyDepth = 0;
+  } else if (runtime.route && runtime.route.name !== parsed.name) {
+    runtime.stack.push(cloneRoute(runtime.route));
+    if (runtime.stack.length > MAX_STACK) runtime.stack.shift();
+    runtime.historyDepth = Math.min(runtime.historyDepth + 1, runtime.stack.length);
+  }
+
+  runtime.route = parsed;
+  replaceHistoryEntry(runtime.route, runtime.stack, runtime.historyDepth);
+  renderCurrentRoute();
+}
+
 export function navigate(name, params = {}, options = {}) {
   const nextName = VALID_ROUTES.has(name) ? name : DEFAULT_ROUTE;
   const nextRoute = { name: nextName, params: { ...params } };
   const prev = runtime.route;
 
+  let shouldPush = false;
   if (options.resetStack) {
     runtime.stack = [];
+    runtime.historyDepth = 0;
   } else if (!options.replace && prev && prev.name !== nextName) {
-    runtime.stack.push(prev);
+    runtime.stack.push(cloneRoute(prev));
     if (runtime.stack.length > MAX_STACK) runtime.stack.shift();
+    runtime.historyDepth = Math.min(runtime.historyDepth + 1, runtime.stack.length);
+    shouldPush = true;
   }
 
   runtime.route = nextRoute;
-  const hash = toHash(nextRoute);
-  try {
-    if (options.replace) {
-      window.history.replaceState(null, '', hash);
-    } else if (window.location.hash !== hash) {
-      window.history.pushState(null, '', hash);
-    }
-  } catch {
-    window.location.hash = hash;
+  if (shouldPush) {
+    pushHistoryEntry(nextRoute, runtime.stack, runtime.historyDepth);
+  } else {
+    replaceHistoryEntry(nextRoute, runtime.stack, runtime.historyDepth);
   }
 
   renderCurrentRoute();
@@ -327,18 +446,18 @@ export function goBack() {
     return true;
   }
   if (runtime.stack.length > 0) {
+    if (runtime.historyDepth > 0) {
+      window.history.back();
+      return true;
+    }
     const prev = runtime.stack.pop();
     runtime.route = prev;
-    try {
-      window.history.replaceState(null, '', toHash(prev));
-    } catch {
-      window.location.hash = toHash(prev);
-    }
+    replaceHistoryEntry(prev, runtime.stack, 0);
     renderCurrentRoute();
     return true;
   }
   if (runtime.route.name !== DEFAULT_ROUTE) {
-    navigate(DEFAULT_ROUTE, {}, { replace: true });
+    navigate(DEFAULT_ROUTE, {}, { replace: true, resetStack: true });
     return true;
   }
   return false;
@@ -360,10 +479,12 @@ async function initNativeShell() {
   }
   try {
     const { App } = await import('@capacitor/app');
-    App.addListener('backButton', ({ canGoBack }) => {
-      if (goBack()) return;
-      if (canGoBack && window.history.length > 1) {
-        window.history.back();
+    App.addListener('backButton', () => {
+      if (hasOpenOverlay()) {
+        closeSheet();
+        return;
+      }
+      if (runtime.route.name !== DEFAULT_ROUTE && goBack()) {
         return;
       }
       const now = Date.now();
@@ -380,22 +501,46 @@ async function initNativeShell() {
 }
 
 function bootstrap() {
-  runtime.route = parseHash();
-  if (!window.location.hash) {
-    try {
-      window.history.replaceState(null, '', toHash(runtime.route));
-    } catch {
-      /* 忽略 */
-    }
+  const parsed = parseHash();
+  runtime.route = parsed;
+  const existingState = window.history.state?.__guda ? window.history.state : null;
+  if (parsed.name !== DEFAULT_ROUTE && existingState && isSameRoute(existingState.route, parsed)) {
+    runtime.stack = Array.isArray(existingState.stack) ? existingState.stack.map(cloneRoute).slice(-MAX_STACK) : [];
+    runtime.historyDepth = Number.isInteger(existingState.depth)
+      ? Math.max(0, Math.min(existingState.depth, runtime.stack.length))
+      : 0;
+  } else {
+    runtime.stack = [];
+    runtime.historyDepth = 0;
   }
+  replaceHistoryEntry(runtime.route, runtime.stack, runtime.historyDepth);
+
+  window.addEventListener('popstate', (event) => {
+    syncFromLocation(event.state);
+  });
   window.addEventListener('hashchange', () => {
-    const parsed = parseHash();
-    runtime.route = parsed;
-    renderCurrentRoute();
+    syncFromLocation(window.history.state);
   });
 
   initNativeShell();
   renderCurrentRoute();
+
+  reminderService.start({
+    onScheduleChange: () => document.getElementById('remRuntimeBanner')?.dispatchEvent(new Event('reminder-update')),
+    onNotify: (item) => {
+      document.getElementById('remRuntimeBanner')?.dispatchEvent(new Event('reminder-update'));
+      const bellDot = document.querySelector('.v3-bell-dot');
+      if (bellDot) {
+        bellDot.style.display = getUnreadNotificationCount() > 0 ? 'block' : 'none';
+      }
+      if (item?.title && document.visibilityState === 'visible') {
+        showToast(item.title);
+      }
+    },
+    onNavigate: (routeName, params = {}) => {
+      navigate(routeName, params);
+    }
+  });
 }
 
 bootstrap();

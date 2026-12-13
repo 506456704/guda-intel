@@ -4,6 +4,8 @@ on:
   push:
     branches: ["master", "main"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 23 * * *"
 
 permissions:
   contents: read
@@ -16,6 +18,8 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'schedule' || (github.event.repository.private == false && vars.GUDA_DAILY_FEEDS == 'true')
+    timeout-minutes: 8
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,6 +31,9 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: Refresh public source index
+        if: github.event.repository.private == false && vars.GUDA_DAILY_FEEDS == 'true'
+        run: npm run sources:refresh
       - name: Build web app
         run: npm run build
       - name: Upload artifact

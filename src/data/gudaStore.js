@@ -6,6 +6,7 @@
 const STORAGE_KEY = 'guda_true_v2_state';
 const listeners = new Set();
 const liveIntelMap = new Map();
+const RECENT_REPORTS = 'guda_recent_reports';
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -711,7 +712,7 @@ function createInitialState() {
       'semi-chain': ['intel-cowos-hbm', 'intel-nvda-next']
     },
     searchHistory: ['美联储降息', '新能源出海', '消费电子备货', '光伏产能出清', '创新药BD交易', '低空经济'],
-    lastSearchQuery: 'AI 算力',
+    lastSearchQuery: '',
     notifications: [
       {
         id: 'noti-1',
@@ -755,7 +756,15 @@ function createInitialState() {
       vanePush: true,
       autoPlayVoice: false,
       quietHours: '22:30 - 07:30',
-      summaryStyle: '详细摘要'
+      summaryStyle: '详细摘要',
+      browserNotifyEnabled: false,
+      trackedKeywords: [],
+      lastTriggeredDate: '',
+      suppressDateKey: '',
+      pendingQuietDelivery: null,
+      seenItemKeys: [],
+      lastCheckAt: '',
+      lastCheckSummary: ''
     },
     survey: {
       submitted: false,
@@ -818,6 +827,13 @@ function loadState() {
     if (!Array.isArray(mergedReminders.customDays) || !mergedReminders.customDays.length) {
       mergedReminders.customDays = base.reminders.customDays;
     }
+    if (!Array.isArray(mergedReminders.trackedKeywords)) {
+      mergedReminders.trackedKeywords = [];
+    }
+    if (!Array.isArray(mergedReminders.seenItemKeys)) {
+      mergedReminders.seenItemKeys = [];
+    }
+    mergedReminders.browserNotifyEnabled = Boolean(mergedReminders.browserNotifyEnabled);
     const baseMap = base.folderItemMap || {};
     const parsedMap = parsed.folderItemMap && typeof parsed.folderItemMap === 'object' ? parsed.folderItemMap : {};
     const mergedFolderMap = { ...baseMap, ...parsedMap };
@@ -898,6 +914,8 @@ export function getState() {
 }
 
 export function resetDemoData() {
+  try { sessionStorage.removeItem(RECENT_REPORTS); } catch { /* unavailable in private mode */ }
+  liveIntelMap.clear();
   state = createInitialState();
   persist();
   return state;
@@ -1006,6 +1024,25 @@ export function getReportById(id) {
     liveIntelMap.get(id) ||
     state.intelItems[0]
   );
+}
+
+// Keep only opened public stories across reloads. An unknown ID must never
+// resolve to the first demo report on the article screen.
+export function resolveReportDetail(id) {
+  let item = state.intelItems.find(entry => entry.id === id) || liveIntelMap.get(id);
+  if (item && !item.isLive) return item;
+  try {
+    const recent = JSON.parse(sessionStorage.getItem(RECENT_REPORTS) || '[]');
+    if (!item) {
+      item = recent.find(entry => entry.id === id && entry.isLive);
+      if (item) liveIntelMap.set(id, item);
+    }
+    if (item) {
+      const next = [item, ...recent.filter(entry => entry.id !== id)].slice(0, 12);
+      sessionStorage.setItem(RECENT_REPORTS, JSON.stringify(next));
+    }
+  } catch { /* The current session may have storage disabled or full. */ }
+  return item || null;
 }
 
 export function filterHomeItems(category, tabMode = state.homeTab) {
@@ -1404,6 +1441,31 @@ export function markAllNotificationsRead() {
   persist();
 }
 
+export function addNotification(entry = {}) {
+  const title = String(entry.title || '').trim();
+  if (!title) return { added: false, item: null };
+  const dedupeKey = String(entry.dedupeKey || '').trim();
+  if (dedupeKey && state.notifications.some((n) => n.dedupeKey === dedupeKey)) {
+    return { added: false, item: null };
+  }
+  const item = {
+    id: entry.id || `noti-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    title,
+    desc: String(entry.desc || '').trim(),
+    time: String(entry.time || formatNowTime(false)),
+    unread: entry.unread !== false,
+    reportId: entry.reportId ? String(entry.reportId) : '',
+    query: entry.query ? String(entry.query) : '',
+    sourceUrl: entry.sourceUrl ? String(entry.sourceUrl) : '',
+    kind: entry.kind ? String(entry.kind) : 'reminder',
+    dedupeKey,
+    reportPayload: entry.reportPayload && typeof entry.reportPayload === 'object' ? clone(entry.reportPayload) : null
+  };
+  state.notifications = [item, ...state.notifications].slice(0, 40);
+  persist();
+  return { added: true, item };
+}
+
 export function toggleSourceMorningPush(id) {
   const src = state.sources.find((s) => s.id === id);
   if (!src) return null;
@@ -1624,6 +1686,39 @@ export function addCustomSource(name) {
 export function updateReminders(patch) {
   state.reminders = { ...state.reminders, ...patch };
   persist();
+  return state.reminders;
+}
+
+export function addTrackedKeyword(rawKeyword) {
+  const keyword = String(rawKeyword || '').replace(/\s+/g, ' ').trim();
+  if (!keyword) {
+    return { ok: false, message: '请输入要追踪的关键词或主题', list: state.reminders.trackedKeywords || [] };
+  }
+  if (keyword.length > 24) {
+    return { ok: false, message: '关键词长度请控制在 24 字以内', list: state.reminders.trackedKeywords || [] };
+  }
+  const list = Array.isArray(state.reminders.trackedKeywords) ? [...state.reminders.trackedKeywords] : [];
+  if (list.some((k) => k.toLowerCase() === keyword.toLowerCase())) {
+    return { ok: false, message: `「${keyword}」已在追踪列表中`, list };
+  }
+  if (list.length >= 12) {
+    return { ok: false, message: '最多同时追踪 12 个自定义关键词，请先移除旧词', list };
+  }
+  state.reminders.trackedKeywords = [keyword, ...list];
+  persist();
+  return { ok: true, keyword, list: state.reminders.trackedKeywords, message: `已添加关键词追踪「${keyword}」` };
+}
+
+export function removeTrackedKeyword(rawKeyword) {
+  const target = String(rawKeyword || '').trim().toLowerCase();
+  const list = Array.isArray(state.reminders.trackedKeywords) ? state.reminders.trackedKeywords : [];
+  const next = list.filter((k) => k.toLowerCase() !== target);
+  if (next.length === list.length) {
+    return { ok: false, list };
+  }
+  state.reminders.trackedKeywords = next;
+  persist();
+  return { ok: true, list: next };
 }
 
 export function exportDemoBackup() {

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#086294"/><stop offset=".7" stop-color="#a9e8ec"/><stop offset="1" stop-color="#fde2ab"/></linearGradient>
+    <linearGradient id="hill" x2=".2" y2="1"><stop stop-color="#5cbb95"/><stop offset="1" stop-color="#01425a"/></linearGradient>
+    <path id="blade" d="M-3 0 -5 -19Q-5 -26 2 -82Q5 -50 4 -21L2 0Z"/>
+    <g id="tower" fill="#fcf9eb">
+      <path d="M-2 0 -5 130H5L2 0Z"/><path d="M0 0V130H5L2 0Z" fill="#b5d6da"/>
+      <g transform="rotate(35)"><use href="#blade"/><use href="#blade" transform="rotate(120)"/><use href="#blade" transform="rotate(240)"/></g>
+      <circle r="6"/><circle r="3" fill="#8ab8c5"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H240V240H0Z"/>
+  <circle cx="187" cy="68" r="30" fill="#fff5cd"/>
+  <path fill="#5099a6" d="M0 150Q45 111 115 156T240 137V240H0Z"/>
+  <use href="#tower" transform="translate(177 122) scale(.55)"/>
+  <use href="#tower" transform="translate(221 136) scale(.36)"/>
+  <path fill="#7abd8b" d="M0 207Q130 173 240 165V240H0Z"/>
+  <use href="#tower" transform="translate(85 81)"/>
+  <path fill="url(#hill)" d="M0 174Q90 176 240 217V240H0Z"/>
+</svg>
