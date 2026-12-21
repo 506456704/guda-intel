@@ -572,6 +572,115 @@ export const CUSTOM_PAGE_TEMPLATES = {
       </div>
     `
   },
+  splash: {
+    id: 'splash',
+    isMainTab: false,
+    tabKey: null,
+    themeBg: '#F1FCF6',
+    css: `
+.page-canvas[data-page="splash"] {
+  min-height: 100%;
+  height: 100%;
+  background: radial-gradient(70% 55% at 50% 35%, #DCFBE9 0%, #F1FCF6 55%, #FAFDFB 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--safe-top, 0px) + 18px) 24px calc(var(--safe-bottom, 0px) + 38px);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  position: relative;
+  overflow: hidden;
+}
+.page-canvas[data-page="splash"] .splash-top {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+.page-canvas[data-page="splash"] .splash-skip {
+  border: 1px solid #16A34A26;
+  background: #FFFFFFCC;
+  color: #4B5E53;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.page-canvas[data-page="splash"] .splash-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: gudaSplashRise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.page-canvas[data-page="splash"] .splash-logo {
+  width: 92px;
+  height: 92px;
+  border-radius: 24px;
+  box-shadow: 0 18px 40px -12px rgba(17, 185, 92, 0.35), 0 4px 12px rgba(13, 43, 26, 0.08);
+  margin-bottom: 20px;
+}
+.page-canvas[data-page="splash"] .splash-title {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #0F261A;
+}
+.page-canvas[data-page="splash"] .splash-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: #11B95C;
+}
+.page-canvas[data-page="splash"] .splash-foot {
+  width: 100%;
+  max-width: 240px;
+  text-align: center;
+}
+.page-canvas[data-page="splash"] .splash-slogan {
+  font-size: 13px;
+  color: #5C6F64;
+  margin-bottom: 14px;
+}
+.page-canvas[data-page="splash"] .splash-bar {
+  height: 3px;
+  border-radius: 99px;
+  background: #D9EFE2;
+  overflow: hidden;
+}
+.page-canvas[data-page="splash"] .splash-bar i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #22DA70, #11B95C);
+  transform-origin: left center;
+  animation: gudaSplashLoad 1.5s linear forwards;
+}
+@keyframes gudaSplashRise {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes gudaSplashLoad {
+  from { transform: scaleX(0.08); }
+  to { transform: scaleX(1); }
+}
+`,
+    bodyHtml: `
+      <div class="splash-top">
+        <button type="button" class="splash-skip" id="splashSkipBtn">跳过</button>
+      </div>
+      <div class="splash-center">
+        <img class="splash-logo" src="assets/app-icon.png" alt="咕哒情报" />
+        <h1 class="splash-title">咕哒情报</h1>
+        <p class="splash-sub">GUDA INTEL</p>
+      </div>
+      <div class="splash-foot">
+        <p class="splash-slogan">看见真信号 · 全网降噪，一秒看透</p>
+        <div class="splash-bar"><i aria-hidden="true"></i></div>
+      </div>
+    `
+  },
   ...PROFILE_SUB_PAGE_TEMPLATES,
   ...EXTRA_PAGE_TEMPLATES,
   ...ROUND2_PAGE_TEMPLATES,

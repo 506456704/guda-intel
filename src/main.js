@@ -17,6 +17,7 @@ import { reminderService } from './services/reminderService.js';
 const ALL_PAGE_TEMPLATES = { ...PAGE_TEMPLATES, ...CUSTOM_PAGE_TEMPLATES };
 const VALID_ROUTES = new Set(Object.keys(ALL_PAGE_TEMPLATES));
 const DEFAULT_ROUTE = 'home';
+const ENTRY_DONE_KEY = 'guda_demo_entry_done';
 const MAX_STACK = 40;
 
 const screenRoot = document.getElementById('screen-root');
@@ -501,7 +502,12 @@ async function initNativeShell() {
 }
 
 function bootstrap() {
-  const parsed = parseHash();
+  const rawHash = String(window.location.hash || '').replace(/^#\/?/, '').trim();
+  let parsed = parseHash();
+  const needsEntryFlow = !sessionStorage.getItem(ENTRY_DONE_KEY);
+  if (needsEntryFlow && (!rawHash || parsed.name === DEFAULT_ROUTE)) {
+    parsed = { name: 'splash', params: {} };
+  }
   runtime.route = parsed;
   const existingState = window.history.state?.__guda ? window.history.state : null;
   if (parsed.name !== DEFAULT_ROUTE && existingState && isSameRoute(existingState.route, parsed)) {
