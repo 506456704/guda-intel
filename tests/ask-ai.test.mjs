@@ -717,3 +717,55 @@ test('selectPublicSources 词法相关性过滤可剔除无关综合早报噪音
   assert.equal(picked.length, 2);
   assert.ok(picked.every((s) => s.id !== 'live-noise-1'));
 });
+
+test('Worker 流式模式在 429 与上游异常时自动降级为纯检索结构化摘要且不泄露内部信息', async () => {
+  const rateLimitEnv = {
+    AI: {
+      async run() {
+        const err = new Error('Daily free neurons quota exhausted (429)');
+        err.status = 429;
+        throw err;
+      }
+    }
+  };
+  const rateRes = await worker.fetch(
+    makeAskRequest({ question: 'AI 算力', sources: SAMPLE_SOURCES, stream: true }),
+    rateLimitEnv
+  );
+  assert.equal(rateRes.status, 200);
+  const rateRaw = await rateRes.text();
+  assert.ok(!rateRaw.includes('neurons'));
+  assert.ok(!rateRaw.includes('event: error'));
+  const rateDone = /event: done\ndata: (.+)\n\n/.exec(rateRaw);
+  assert.ok(rateDone);
+  const ratePayload = JSON.parse(rateDone[1]);
+  assert.equal(ratePayload.ok, true);
+  assert.equal(ratePayload.model, 'retrieval-fallback');
+  assert.equal(ratePayload.metrics.fallback, true);
+  assert.equal(ratePayload.metrics.fallbackReason, 'RATE_LIMITED');
+  assert.ok(ratePayload.sections.facts.length >= 1);
+  assert.ok(ratePayload.sections.inference.length >= 1);
+  assert.ok(ratePayload.sections.advice.length >= 1);
+
+  const crashEnv = {
+    AI: {
+      async run() {
+        throw new Error('secret-token-xyz internal stack /srv/ai.js:99');
+      }
+    }
+  };
+  const crashRes = await worker.fetch(
+    makeAskRequest({ question: 'AI 算力', sources: SAMPLE_SOURCES, stream: true }),
+    crashEnv
+  );
+  assert.equal(crashRes.status, 200);
+  const crashRaw = await crashRes.text();
+  assert.ok(!crashRaw.includes('secret-token-xyz'));
+  assert.ok(!crashRaw.includes('/srv/ai.js'));
+  const crashDone = /event: done\ndata: (.+)\n\n/.exec(crashRaw);
+  assert.ok(crashDone);
+  const crashPayload = JSON.parse(crashDone[1]);
+  assert.equal(crashPayload.ok, true);
+  assert.equal(crashPayload.metrics.fallback, true);
+  assert.equal(crashPayload.metrics.fallbackReason, 'UPSTREAM_ERROR');
+});

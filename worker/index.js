@@ -376,6 +376,24 @@ function extractStreamDelta(rawChunkText) {
   return '';
 }
 
+function buildFallbackAnswer(sources) {
+  const used = sources.slice(0, 6);
+  const factLines = used.map((src) => {
+    const timePart = src.publishedAt ? `（${src.publishedAt}）` : '';
+    const snippetPart = src.snippet ? `：${src.snippet}` : '';
+    return `- ${src.source}${timePart}《${src.title}》${snippetPart} [${src.index}]`;
+  });
+  const citedRefs = used.map((src) => `[${src.index}]`).join('');
+  return [
+    '【事实】',
+    ...factLines,
+    '【推断】',
+    '- 当前模型服务瞬时抖动或额度受限，已自动降级为纯检索结构化摘要，暂不生成延伸推断。',
+    '【建议】',
+    `- 请点击上方来源链接核验原文详情 ${citedRefs}，或稍后点击「重答」再次尝试 AI 综合总结。`
+  ].join('\n');
+}
+
 function buildSuccessPayload(rawAnswer, sources, metrics) {
   const answer = cleanAndBoundAnswerText(rawAnswer, sources.length);
   if (!answer) return null;
@@ -392,12 +410,14 @@ function buildSuccessPayload(rawAnswer, sources, metrics) {
   }));
   return {
     ok: true,
-    model: MODEL_ID,
+    model: metrics?.fallback ? 'retrieval-fallback' : MODEL_ID,
     answer,
     sections,
     citations,
     citedIndices,
-    disclaimer: '回答仅基于本次检索到的实时公开资料，已区分事实、推断与建议，请点击来源核验原文。',
+    disclaimer: metrics?.fallback
+      ? '当前模型繁忙或暂不可用，已自动降级为基于已校验公开源的结构化摘要（零模型额度消耗），请点击来源核验原文。'
+      : '回答仅基于本次检索到的实时公开资料，已区分事实、推断与建议，请点击来源核验原文。',
     metrics
   };
 }
@@ -497,6 +517,30 @@ function streamAiResponse({ env, messages, sources, allowedOrigin }) {
         }
       }
 
+      const emitFallback = async (reason) => {
+        const fallbackText = buildFallbackAnswer(sources);
+        const totalMs = Math.max(0, Date.now() - startedAt);
+        const fallbackMetrics = {
+          ttftMs: firstTokenAt ? Math.max(0, firstTokenAt - startedAt) : totalMs,
+          totalMs,
+          streamed: false,
+          fallback: true,
+          fallbackReason: reason
+        };
+        const fallbackPayload = buildSuccessPayload(fallbackText, sources, fallbackMetrics);
+        if (!fallbackPayload) {
+          await safeWrite('error', {
+            ok: false,
+            error: { code: reason, message: 'AI 服务暂时不可用，请稍后重试。' }
+          });
+          return;
+        }
+        if (!accumulated) {
+          await safeWrite('delta', { text: fallbackText });
+        }
+        await safeWrite('done', fallbackPayload);
+      };
+
       const totalMs = Math.max(0, Date.now() - startedAt);
       const ttftMs = firstTokenAt ? Math.max(0, firstTokenAt - startedAt) : totalMs;
       const payload = buildSuccessPayload(accumulated, sources, {
@@ -505,24 +549,35 @@ function streamAiResponse({ env, messages, sources, allowedOrigin }) {
         streamed
       });
       if (!payload) {
-        await safeWrite('error', {
-          ok: false,
-          error: { code: 'EMPTY_AI_RESPONSE', message: 'AI 暂未生成有效回答，请稍后重试。' }
-        });
+        await emitFallback('EMPTY_AI_RESPONSE');
       } else {
         await safeWrite('done', payload);
       }
     } catch (err) {
-      if (isUpstreamRateLimitError(err)) {
+      const reason = isUpstreamRateLimitError(err) ? 'RATE_LIMITED' : 'UPSTREAM_ERROR';
+      const fallbackText = buildFallbackAnswer(sources);
+      const totalMs = Math.max(0, Date.now() - startedAt);
+      const fallbackPayload = buildSuccessPayload(fallbackText, sources, {
+        ttftMs: firstTokenAt ? Math.max(0, firstTokenAt - startedAt) : totalMs,
+        totalMs,
+        streamed: false,
+        fallback: true,
+        fallbackReason: reason
+      });
+      if (!fallbackPayload) {
         await safeWrite('error', {
           ok: false,
-          error: { code: 'RATE_LIMITED', message: 'AI 服务当前繁忙，请稍后再试。' }
+          error: {
+            code: reason,
+            message:
+              reason === 'RATE_LIMITED' ? 'AI 服务当前繁忙，请稍后再试。' : 'AI 服务暂时不可用，请稍后重试。'
+          }
         });
       } else {
-        await safeWrite('error', {
-          ok: false,
-          error: { code: 'UPSTREAM_ERROR', message: 'AI 服务暂时不可用，请稍后重试。' }
-        });
+        if (!accumulated) {
+          await safeWrite('delta', { text: fallbackText });
+        }
+        await safeWrite('done', fallbackPayload);
       }
     } finally {
       await closeStream();

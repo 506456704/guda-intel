@@ -1604,11 +1604,14 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
       .join('');
 
     const metrics = res.metrics || null;
-    const metricsLabel = metrics?.fromCache
+    const baseMetricsLabel = metrics?.fromCache
       ? '已缓存'
       : metrics
         ? `${metrics.streamed ? '流式 · ' : ''}首字 ${(Number(metrics.ttftMs || 0) / 1000).toFixed(1)}s · 总计 ${(Number(metrics.totalMs || 0) / 1000).toFixed(1)}s`
         : '';
+    const metricsLabel = metrics?.fallback
+      ? `${baseMetricsLabel ? `${baseMetricsLabel} · ` : ''}降级摘要`
+      : baseMetricsLabel;
 
     panel.innerHTML = `
       <div class="deepsearch-head">
