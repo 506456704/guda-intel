@@ -13,9 +13,16 @@
 | :--- | :--- | :--- |
 | **Web 在线体验** | 移动端直铺全屏沉浸体验，桌面端自动呈居中手机预览壳 | https://506456704.github.io/guda-intel/ |
 | **Android 下载落地页** | 含特性介绍、安装指引与版本号自检的移动友好下载页 | https://506456704.github.io/guda-intel/download.html |
-| **Android APK 直链（v1.2.0）** | Capacitor 7 编译并经 `apksigner` 校验的正式签名包 | https://github.com/506456704/guda-intel/releases/download/v1.2.0/guda-intel-v1.2.0.apk |
+| **Android APK 直链（v1.3.0）** | Capacitor 7 编译并经 `apksigner` 校验的正式签名包 | https://github.com/506456704/guda-intel/releases/download/v1.3.0/guda-intel-v1.3.0.apk |
 
 ---
+
+## v1.3.0 新增亮点
+
+- **SSE 流式渲染与可观测性**：AI 问情报升级为真 SSE 流式输出（`TextDecoder(..., { stream: true })` 跨分片中文防乱码、纯文本增量渲染防 XSS、展示 `ttftMs` / `totalMs` 耗时），默认 JSON 协议继续兼容老版本 APK。
+- **P0 词法前置过滤**：零成本阶段不引入 Embedding 与向量库，按标题 `3` / 来源 `2` / 摘要 `1` 打分，存在强命中时自动剔除弱命中噪音。
+- **P1 自动降级与熔断**：流式模式遇上游 `429` 或异常时，后端 Worker 自动降级为基于已校验公开源动态生成的纯检索结构化摘要（零模型额度消耗，不泄露内部报错），前端标出「降级摘要」。
+- **离线评测与界面修复**：新增零依赖 `scripts/eval-ask-ai.mjs`（3/3 通过）与 42 条单测；修复登录页 Tab 圆角与文案、详情页溢出与导读卡片、专题页布局及 ISO 时间格式化；新增启动页（`splash`）演示入口，并刷新 `public/authority-feed.json`（含 `excerpt` 导读）。
 
 ## v1.2.0 功能与边界
 
