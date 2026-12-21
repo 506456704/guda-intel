@@ -337,7 +337,25 @@ function makeItemId(sourceId, canonicalUrl) {
   return `auth-${sourceId}-${hash}`;
 }
 
-function buildMinimalItem(source, { title, url, publishedAt }) {
+function cleanExcerpt(raw, maxLen = 160) {
+  if (!raw) return '';
+  const plain = String(raw)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+  const normalized = normalizeText(plain);
+  if (!normalized) return '';
+  return normalized.length > maxLen ? `${normalized.slice(0, maxLen).trimEnd()}…` : normalized;
+}
+
+function buildMinimalItem(source, { title, url, publishedAt, excerpt }) {
   const cleanTitle = normalizeText(title);
   if (!cleanTitle) return null;
   const safeUrl = resolveAllowedHttpsUrl(url, source.endpoint, source.allowedHosts);
@@ -345,7 +363,7 @@ function buildMinimalItem(source, { title, url, publishedAt }) {
   const canonicalUrl = normalizeCanonicalUrl(safeUrl);
   if (!canonicalUrl) return null;
 
-  return {
+  const item = {
     id: makeItemId(source.id, canonicalUrl),
     sourceId: source.id,
     sourceName: source.name,
@@ -356,6 +374,11 @@ function buildMinimalItem(source, { title, url, publishedAt }) {
     canonicalUrl,
     publishedAt: parsePublishedAt(publishedAt)
   };
+  const clean = cleanExcerpt(excerpt, 160);
+  if (clean && clean.toLowerCase() !== cleanTitle.toLowerCase()) {
+    item.excerpt = clean;
+  }
+  return item;
 }
 
 function getDirectChildText($, el, tagNames) {
@@ -406,7 +429,8 @@ export function parseRssXml(xmlText, source) {
     const title = getDirectChildText($, el, ['title']);
     const link = getEntryLink($, el);
     const pubDate = getDirectChildText($, el, ['pubdate', 'published', 'dc:date', 'updated', 'date']);
-    const item = buildMinimalItem(source, { title, url: link, publishedAt: pubDate });
+    const rawDesc = getDirectChildText($, el, ['description', 'summary', 'subtitle']);
+    const item = buildMinimalItem(source, { title, url: link, publishedAt: pubDate, excerpt: rawDesc });
     if (item) rawItems.push(item);
   }
   return finalizeSourceItems(rawItems);

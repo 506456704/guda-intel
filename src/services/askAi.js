@@ -92,7 +92,42 @@ function truncateText(raw, maxLen) {
  * @param {Array<object>} items
  * @param {number} maxCount
  */
-export function selectPublicSources(items, maxCount = ASK_CLIENT_LIMITS.maxSources) {
+const QUERY_STOP_WORDS = new Set([
+  '的', '了', '吗', '呢', '吧', '啊', '有', '在', '是', '和', '与', '对', '关于',
+  '什么', '怎么', '如何', '最近', '最新', '进展', '消息', '动态', '分析', '一下',
+  'the', 'and', 'for', 'with', 'about', 'what', 'how', 'latest', 'news'
+]);
+
+function extractRelevanceTerms(query) {
+  const raw = String(query || '').toLowerCase().trim();
+  if (!raw) return [];
+  const latin = raw.match(/[a-z0-9][a-z0-9._-]{1,}/g) || [];
+  const cjk = raw.match(/[\u4e00-\u9fa5]{2,}/g) || [];
+  const terms = [];
+  const seen = new Set();
+  for (const t of [...latin, ...cjk]) {
+    if (t.length < 2 || QUERY_STOP_WORDS.has(t) || seen.has(t)) continue;
+    seen.add(t);
+    terms.push(t);
+  }
+  return terms.slice(0, 8);
+}
+
+function scoreSourceRelevance(item, title, terms) {
+  if (!terms.length) return 1;
+  const titleLower = String(title || '').toLowerCase();
+  const sourceLower = String(item.source || item.shortSource || item.sourceHost || '').toLowerCase();
+  const summaryLower = String(item.excerpt || item.summary || '').toLowerCase();
+  let score = 0;
+  for (const term of terms) {
+    if (titleLower.includes(term)) score += 3;
+    else if (sourceLower.includes(term)) score += 2;
+    else if (summaryLower.includes(term)) score += 1;
+  }
+  return score;
+}
+
+export function selectPublicSources(items, maxCount = ASK_CLIENT_LIMITS.maxSources, options = {}) {
   if (!Array.isArray(items) || !items.length) return [];
   const cap = Math.max(1, Math.min(ASK_CLIENT_LIMITS.maxSources, Number(maxCount) || ASK_CLIENT_LIMITS.maxSources));
 
@@ -128,7 +163,21 @@ export function selectPublicSources(items, maxCount = ASK_CLIENT_LIMITS.maxSourc
   }
 
   const candidates = orderKeys.map((k) => dedupedByUrl.get(k));
+  const queryTerms = extractRelevanceTerms(options?.query);
+  if (queryTerms.length) {
+    for (const entry of candidates) {
+      entry.relevance = scoreSourceRelevance(entry.item, entry.title, queryTerms);
+    }
+    // 词法前置过滤：若存在高相关（标题/来源命中，score >= 2）条目，则剔除无命中或仅弱命中的综合噪音（如“早餐/快讯”）
+    const hasStrongMatch = candidates.some((e) => e.relevance >= 2);
+    if (hasStrongMatch) {
+      const filtered = candidates.filter((e) => e.relevance >= 2);
+      candidates.length = 0;
+      candidates.push(...filtered);
+    }
+  }
   candidates.sort((a, b) => {
+    if ((b.relevance || 0) !== (a.relevance || 0)) return (b.relevance || 0) - (a.relevance || 0);
     if (b.pri !== a.pri) return b.pri - a.pri;
     return a.order - b.order;
   });
@@ -243,6 +292,8 @@ export async function askIntelAi({
   signal,
   timeoutMs = DEFAULT_ASK_TIMEOUT_MS,
   force = false,
+  stream = true,
+  onChunk,
   askUrl,
   fetchImpl = fetch
 } = {}) {
@@ -252,7 +303,9 @@ export async function askIntelAi({
   }
   const boundedQuestion = cleanQuestion.slice(0, ASK_CLIENT_LIMITS.maxQuestionChars);
 
-  const publicSources = selectPublicSources(liveItems, ASK_CLIENT_LIMITS.maxSources);
+  const publicSources = selectPublicSources(liveItems, ASK_CLIENT_LIMITS.maxSources, {
+    query: boundedQuestion
+  });
   if (!publicSources.length) {
     throw new AskAiError(
       'NO_PUBLIC_SOURCES',
@@ -270,10 +323,20 @@ export async function askIntelAi({
   const cacheKey = JSON.stringify([endpoint, boundedQuestion, publicSources]);
   const cached = recentAnswers.get(cacheKey);
   if (!force && fetchImpl === fetch && cached && Date.now() - cached.at < ANSWER_TTL) {
-    return { ...cached.answer, fromCache: true };
+    return {
+      ...cached.answer,
+      fromCache: true,
+      metrics: {
+        ...(cached.answer.metrics || {}),
+        ttftMs: 0,
+        totalMs: 0,
+        fromCache: true
+      }
+    };
   }
   const controller = new AbortController();
   let timedOut = false;
+  const startedAt = Date.now();
 
   const onExternalAbort = () => controller.abort();
   if (signal) {
@@ -287,6 +350,7 @@ export async function askIntelAi({
 
   const payload = {
     question: boundedQuestion,
+    stream: Boolean(stream),
     sources: publicSources.map(({ id, title, source, publishedAt, url, snippet }) => ({
       id,
       title,
@@ -303,12 +367,14 @@ export async function askIntelAi({
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: stream ? 'text/event-stream, application/json' : 'application/json'
       },
       body: JSON.stringify(payload),
       signal: controller.signal
     });
   } catch (err) {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
     if (timedOut) {
       throw new AskAiError('TIMEOUT', 'AI 响应超时，请稍后重试。', { retryable: true });
     }
@@ -318,18 +384,114 @@ export async function askIntelAi({
     throw new AskAiError('NETWORK_ERROR', '网络连接异常，无法连接 AI 问情报服务，请稍后重试。', {
       retryable: true
     });
-  } finally {
-    clearTimeout(timer);
-    if (signal) {
-      signal.removeEventListener('abort', onExternalAbort);
-    }
   }
 
+  const contentType = (res.headers?.get?.('Content-Type') || '').toLowerCase();
+  const isSse = Boolean(res.ok && contentType.includes('text/event-stream') && res.body && typeof res.body.getReader === 'function');
+
   let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    data = null;
+  let clientTtftMs = 0;
+
+  if (isSse) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let streamedText = '';
+    let streamError = null;
+
+    const handleBlock = (block) => {
+      const lines = block.split(/\r?\n/);
+      let eventName = 'message';
+      const dataLines = [];
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (!line || line.startsWith(':')) continue;
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (!dataLines.length) return;
+      const rawJson = dataLines.join('\n');
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        return;
+      }
+      if (eventName === 'delta' && typeof parsed?.text === 'string' && parsed.text) {
+        if (!clientTtftMs) clientTtftMs = Math.max(0, Date.now() - startedAt);
+        streamedText += parsed.text;
+        if (typeof onChunk === 'function') {
+          onChunk({
+            delta: parsed.text,
+            text: streamedText,
+            ttftMs: clientTtftMs
+          });
+        }
+      } else if (eventName === 'done') {
+        data = parsed;
+      } else if (eventName === 'error') {
+        streamError = parsed?.error || { code: 'UPSTREAM_ERROR', message: 'AI 服务暂时不可用，请稍后重试。' };
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || '';
+        for (const block of blocks) {
+          handleBlock(block);
+          if (streamError || data) break;
+        }
+        if (streamError || data) break;
+      }
+      buffer += decoder.decode();
+      if (!streamError && !data && buffer.trim()) {
+        handleBlock(buffer);
+      }
+    } catch (err) {
+      if (timedOut) {
+        throw new AskAiError('TIMEOUT', 'AI 响应超时，请稍后重试。', { retryable: true });
+      }
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw new AskAiError('ABORTED', '请求已取消。', { retryable: false });
+      }
+      throw new AskAiError(
+        'STREAM_INTERRUPTED',
+        streamedText ? '生成过程中网络中断，请点击重答。' : '网络连接异常，无法完成 AI 回答，请稍后重试。',
+        { retryable: true }
+      );
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+
+    if (streamError) {
+      const code = streamError.code || 'UPSTREAM_ERROR';
+      throw new AskAiError(code, streamError.message || 'AI 服务暂时不可用，请稍后重试。', {
+        status: code === 'RATE_LIMITED' ? 429 : 502,
+        retryable: true
+      });
+    }
+  } else {
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   if (!res.ok) {
@@ -385,6 +547,8 @@ export async function askIntelAi({
     cited: citedSet.has(idx + 1)
   }));
 
+  const totalMs = Math.max(0, Date.now() - startedAt);
+  const serverMetrics = data.metrics && typeof data.metrics === 'object' ? data.metrics : null;
   const answer = {
     question: boundedQuestion,
     model: typeof data.model === 'string' ? data.model : '',
@@ -395,7 +559,18 @@ export async function askIntelAi({
     disclaimer:
       typeof data.disclaimer === 'string' && data.disclaimer.trim()
         ? data.disclaimer.trim()
-        : '回答仅基于本次实时公开资料生成，已区分事实、推断与建议，请点击来源核验原文。'
+        : '回答仅基于本次实时公开资料生成，已区分事实、推断与建议，请点击来源核验原文。',
+    metrics: {
+      ttftMs:
+        clientTtftMs ||
+        (Number.isFinite(Number(serverMetrics?.ttftMs)) ? Math.max(0, Number(serverMetrics.ttftMs)) : totalMs),
+      totalMs:
+        Number.isFinite(Number(serverMetrics?.totalMs)) && Number(serverMetrics.totalMs) >= 0
+          ? Math.max(totalMs, Number(serverMetrics.totalMs))
+          : totalMs,
+      streamed: Boolean(isSse || serverMetrics?.streamed),
+      fromCache: false
+    }
   };
   if (fetchImpl === fetch && !signal?.aborted) {
     recentAnswers.delete(cacheKey);

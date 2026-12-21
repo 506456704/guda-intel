@@ -506,3 +506,214 @@ test('自然语言问题检索计划提炼关键词，并保留普通短词直�
   assert.equal(liveRes.effectiveQuery, '英伟达');
   assert.ok(requestedUrls.length >= 4);
 });
+
+/* ------------------------------------------------------------------ */
+/* 5. SSE 流式渲染、多字节分片与兼容回退测试                           */
+/* ------------------------------------------------------------------ */
+
+test('Worker 在 stream=true 时输出合规 SSE 事件并携带耗时指标', async () => {
+  const encoder = new TextEncoder();
+  const mockEnv = {
+    AI: {
+      async run(_model, opts) {
+        assert.equal(opts.stream, true);
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode('data: {"response":"【事实】\\n- '));
+            controller.enqueue(encoder.encode('液冷部署加速 [1]。\\n"}\n\n'));
+            controller.enqueue(encoder.encode('data: {"response":"【推断】\\n- 行业景气 [1] [99]。\\n【建议】\\n- 跟踪公告 [1]。"}\n\n'));
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          }
+        });
+      }
+    }
+  };
+
+  const res = await worker.fetch(
+    makeAskRequest({ question: '液冷进展？', sources: SAMPLE_SOURCES, stream: true }),
+    mockEnv
+  );
+  assert.equal(res.status, 200);
+  assert.ok((res.headers.get('Content-Type') || '').includes('text/event-stream'));
+
+  const raw = await res.text();
+  assert.ok(raw.includes('event: meta'));
+  assert.ok(raw.includes('event: delta'));
+  assert.ok(raw.includes('event: done'));
+
+  const doneMatch = /event: done\ndata: (.+)\n\n/.exec(raw);
+  assert.ok(doneMatch);
+  const donePayload = JSON.parse(doneMatch[1]);
+  assert.equal(donePayload.ok, true);
+  assert.equal(donePayload.sections.facts.length, 1);
+  assert.equal(donePayload.sections.inference.length, 1);
+  assert.ok(!donePayload.answer.includes('[99]'));
+  assert.equal(donePayload.metrics.streamed, true);
+  assert.equal(typeof donePayload.metrics.ttftMs, 'number');
+  assert.equal(typeof donePayload.metrics.totalMs, 'number');
+});
+
+test('Worker 默认 JSON 模式向后兼容老版本客户端', async () => {
+  const mockEnv = {
+    AI: {
+      async run(_model, opts) {
+        assert.equal(Boolean(opts.stream), false);
+        return {
+          response: '【事实】\n- 老版本兼容 [1]。\n【推断】\n- 正常 [1]。\n【建议】\n- 保持 [1]。'
+        };
+      }
+    }
+  };
+  const res = await worker.fetch(
+    makeAskRequest({ question: '兼容测试', sources: SAMPLE_SOURCES }),
+    mockEnv
+  );
+  assert.equal(res.status, 200);
+  assert.ok((res.headers.get('Content-Type') || '').includes('application/json'));
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.metrics.streamed, false);
+});
+
+test('前端 askIntelAi 正确解析跨分片中文 UTF-8 SSE 并回调增量文本', async () => {
+  const liveItems = [
+    {
+      id: 'live-sse-1',
+      isLive: true,
+      liveProvider: 'wscn-article',
+      title: '中文分片测试',
+      source: '华尔街见闻',
+      timeLabel: '刚刚',
+      sourceUrl: 'https://wallstreetcn.com/articles/8888',
+      summary: '测试流式分片。'
+    }
+  ];
+
+  const encoder = new TextEncoder();
+  const fullSse = [
+    'event: meta\ndata: {"model":"test-model","sourceCount":1}\n\n',
+    'event: delta\ndata: {"text":"【事实】\\n- 中文"}\n\n',
+    'event: delta\ndata: {"text":"分片完整 [1]。"}\n\n',
+    `event: done\ndata: ${JSON.stringify({
+      ok: true,
+      model: 'test-model',
+      answer: '【事实】\n- 中文分片完整 [1]。',
+      sections: { facts: ['中文分片完整 [1]。'], inference: [], advice: [] },
+      citedIndices: [1],
+      metrics: { ttftMs: 120, totalMs: 420, streamed: true }
+    })}\n\n`
+  ].join('');
+  const bytes = encoder.encode(fullSse);
+
+  // 故意按 7 字节切分，确保中文多字节字符被跨 chunk 拆开
+  const sseFetch = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += 7) {
+            controller.enqueue(bytes.slice(i, i + 7));
+          }
+          controller.close();
+        }
+      }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } }
+    );
+
+  const chunks = [];
+  const res = await askIntelAi({
+    question: '测试跨分片',
+    liveItems,
+    fetchImpl: sseFetch,
+    onChunk: (c) => chunks.push(c.text)
+  });
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[1], '【事实】\n- 中文分片完整 [1]。');
+  assert.equal(res.sections.facts[0], '中文分片完整 [1]。');
+  assert.equal(res.metrics.streamed, true);
+  assert.equal(res.metrics.fromCache, false);
+});
+
+test('前端在服务端返回 JSON 时自动回退并保留 metrics', async () => {
+  const liveItems = [
+    {
+      id: 'live-fallback-1',
+      isLive: true,
+      liveProvider: 'wscn-article',
+      title: '回退测试',
+      source: '华尔街见闻',
+      timeLabel: '刚刚',
+      sourceUrl: 'https://wallstreetcn.com/articles/9999',
+      summary: '兼容旧 Worker。'
+    }
+  ];
+
+  const jsonFetch = async () =>
+    new Response(
+      JSON.stringify({
+        ok: true,
+        model: 'old-worker',
+        answer: '【事实】\n- 回退成功 [1]。',
+        sections: { facts: ['回退成功 [1]。'], inference: [], advice: [] },
+        citedIndices: [1]
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+
+  const chunks = [];
+  const res = await askIntelAi({
+    question: '旧 Worker 兼容',
+    liveItems,
+    stream: true,
+    fetchImpl: jsonFetch,
+    onChunk: (c) => chunks.push(c.text)
+  });
+
+  assert.equal(chunks.length, 0);
+  assert.equal(res.sections.facts[0], '回退成功 [1]。');
+  assert.equal(res.metrics.streamed, false);
+  assert.equal(typeof res.metrics.totalMs, 'number');
+});
+
+test('selectPublicSources 词法相关性过滤可剔除无关综合早报噪音', () => {
+  const mixed = [
+    {
+      id: 'live-noise-1',
+      isLive: true,
+      liveProvider: 'wscn-live',
+      sourceTier: 'media',
+      source: '华尔街见闻 · 快讯',
+      title: '华尔街见闻早餐 | 2026年12月21日',
+      summary: '关注三农工作及全球经济动态，含 open 杂词。',
+      sourceUrl: 'https://wallstreetcn.com/livenews/3218197',
+      publishedAt: Date.now()
+    },
+    {
+      id: 'auth-openai-1',
+      isLive: true,
+      isAuthorityFeed: true,
+      liveProvider: 'authority-openai',
+      sourceTier: 'official',
+      source: 'OpenAI',
+      title: 'How we built Intelligent UI in ChatGPT',
+      sourceUrl: 'https://openai.com/index/intelligent-ui/',
+      publishedAt: Date.now()
+    },
+    {
+      id: 'auth-hf-1',
+      isLive: true,
+      isAuthorityFeed: true,
+      liveProvider: 'authority-hf',
+      sourceTier: 'official',
+      source: 'Hugging Face 官方',
+      title: 'Mapping the AI Evaluation Ecosystem: Expertise, Access and Openness',
+      sourceUrl: 'https://huggingface.co/blog/eval-ecosystem',
+      publishedAt: Date.now()
+    }
+  ];
+
+  const picked = selectPublicSources(mixed, 6, { query: 'open' });
+  assert.equal(picked.length, 2);
+  assert.ok(picked.every((s) => s.id !== 'live-noise-1'));
+});

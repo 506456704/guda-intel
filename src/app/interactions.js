@@ -991,8 +991,10 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
   const barRow = root.querySelector('.search-bar-row');
 
   const aiState = {
-    status: 'idle', // 'idle' | 'waiting_live' | 'loading' | 'success' | 'empty_query' | 'empty_sources' | 'error'
+    status: 'idle', // 'idle' | 'waiting_live' | 'loading' | 'streaming' | 'success' | 'empty_query' | 'empty_sources' | 'error'
     result: null,
+    streamingText: '',
+    streamingTtftMs: 0,
     errorCode: '',
     errorMsg: '',
     retryable: true,
@@ -1456,6 +1458,28 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
       return;
     }
 
+    if (aiState.status === 'streaming') {
+      const existingStreamEl = panel.querySelector('[data-ai-stream-text]');
+      if (existingStreamEl) {
+        existingStreamEl.textContent = aiState.streamingText;
+        const ttftEl = panel.querySelector('[data-ai-stream-ttft]');
+        if (ttftEl && aiState.streamingTtftMs > 0) {
+          ttftEl.textContent = `首字 ${(aiState.streamingTtftMs / 1000).toFixed(1)}s`;
+        }
+        return;
+      }
+      const ttftLabel = aiState.streamingTtftMs > 0 ? `首字 ${(aiState.streamingTtftMs / 1000).toFixed(1)}s` : '实时输出中';
+      panel.innerHTML = `
+        <div class="deepsearch-head">
+          <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(query.slice(0, 26))}」</span>
+          <span class="deepsearch-badge" data-ai-stream-ttft>${escapeHtml(ttftLabel)}</span>
+        </div>
+        ${queryMetaHtml}
+        <div class="deepsearch-stream-box"><span class="deepsearch-stream-text" data-ai-stream-text>${escapeHtml(aiState.streamingText)}</span><span class="ai-stream-cursor" aria-hidden="true"></span></div>
+        <div class="deepsearch-disclaimer">正在基于公开资料实时生成，完成后自动结构化并关联可点击来源…</div>`;
+      return;
+    }
+
     if (aiState.status === 'empty_query' || aiState.status === 'empty_sources') {
       const badge = aiState.status === 'empty_query' ? '待输入问题' : '暂无公开源';
       const retryBtn =
@@ -1550,7 +1574,13 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         const linkHtml = safeHref
           ? `<a class="ai-source-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" data-ai-ext-url="${escapeHtml(safeHref)}">${escapeHtml(src.title)}</a>`
           : `<span class="ai-source-title-text">${escapeHtml(src.title)}</span>`;
-        const metaText = [src.source, src.sourceTierLabel, src.publishedAt].filter(Boolean).join(' · ');
+        const fmtPub = (() => {
+          const raw = String(src.publishedAt || '').trim();
+          const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(raw);
+          if (!m) return raw;
+          return m[4] === '00' && m[5] === '00' ? `${m[2]}-${m[3]}` : `${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+        })();
+        const metaText = [src.source, src.sourceTierLabel, fmtPub].filter(Boolean).join(' · ');
         return `
           <div class="ai-source-item" data-ai-source-idx="${src.index}">
             <span class="ai-source-num">[${src.index}]</span>
@@ -1573,6 +1603,13 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
       })
       .join('');
 
+    const metrics = res.metrics || null;
+    const metricsLabel = metrics?.fromCache
+      ? '已缓存'
+      : metrics
+        ? `${metrics.streamed ? '流式 · ' : ''}首字 ${(Number(metrics.ttftMs || 0) / 1000).toFixed(1)}s · 总计 ${(Number(metrics.totalMs || 0) / 1000).toFixed(1)}s`
+        : '';
+
     panel.innerHTML = `
       <div class="deepsearch-head">
         <span class="deepsearch-title">AI 问情报 · 「${escapeHtml(res.question.slice(0, 24))}」</span>
@@ -1587,7 +1624,10 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         <div class="deepsearch-sources-title">可核验公开来源（点击直达原文）</div>
         <div class="ai-source-list">${sourcesHtml}</div>
       </div>
-      <div class="deepsearch-disclaimer">${escapeHtml(res.disclaimer)}</div>`;
+      <div class="deepsearch-meta-foot">
+        <div class="deepsearch-disclaimer">${escapeHtml(res.disclaimer)}</div>
+        ${metricsLabel ? `<span class="ai-metrics-chip">${escapeHtml(metricsLabel)}</span>` : ''}
+      </div>`;
 
     panel.querySelector('[data-ai-rerun]')?.addEventListener('click', () => {
       triggerAiAsk({ force: true });
@@ -1665,6 +1705,8 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
     const controller = new AbortController();
     aiState.abortController = controller;
     aiState.status = 'loading';
+    aiState.streamingText = '';
+    aiState.streamingTtftMs = 0;
     aiState.errorCode = '';
     aiState.errorMsg = '';
     aiState.retryable = true;
@@ -1675,7 +1717,14 @@ function bindSearchResults(root, ctx, isEmptyMode = false) {
         force,
         question: currentQuestion,
         liveItems: liveState.items,
-        signal: controller.signal
+        signal: controller.signal,
+        onChunk: ({ text, ttftMs }) => {
+          if (seq !== aiState.reqSeq || activeMode !== 'ai' || !root.isConnected) return;
+          aiState.status = 'streaming';
+          aiState.streamingText = text;
+          aiState.streamingTtftMs = ttftMs;
+          renderDeepSearchPanel();
+        }
       });
       if (seq !== aiState.reqSeq || activeMode !== 'ai' || !root.isConnected) return;
       aiState.abortController = null;
@@ -2556,6 +2605,7 @@ async function bindReportDetail(root, ctx) {
 
   const metaRowEl = root.querySelector('.meta-row');
   root.querySelector('.live-origin-banner')?.remove();
+  root.querySelector('.live-excerpt-card')?.remove();
   root.querySelector('.cross-check-detail-card')?.remove();
   if (item.sourceUrl && metaRowEl) {
     const collectedInfo = item.fetchedAt ? ` · 采集于 ${formatCollectedTime(item.fetchedAt)}` : '';
@@ -2573,6 +2623,19 @@ async function bindReportDetail(root, ctx) {
       }
     });
     metaRowEl.insertAdjacentElement('afterend', banner);
+
+    const previewText = String(item.excerpt || (!item.isAuthorityFeed ? item.summary : '') || '').trim();
+    let afterBannerEl = banner;
+    if (previewText && previewText !== item.title) {
+      const excerptCard = document.createElement('div');
+      excerptCard.className = 'live-excerpt-card';
+      excerptCard.innerHTML = `
+        <div class="live-excerpt-head">原文导读</div>
+        <p class="live-excerpt-text">${escapeHtml(previewText)}</p>
+        <div class="live-excerpt-tip">以上为公开摘要摘录，点击上方「打开原文 ↗」查看完整内容。</div>`;
+      banner.insertAdjacentElement('afterend', excerptCard);
+      afterBannerEl = excerptCard;
+    }
 
     if (Array.isArray(item.sameTopicSources) && item.sameTopicSources.length > 0) {
       const ccCard = document.createElement('div');
@@ -2597,7 +2660,7 @@ async function bindReportDetail(root, ctx) {
             .join('')}
         </div>`;
       bindCrossUrlButtons(ccCard, ctx);
-      banner.insertAdjacentElement('afterend', ccCard);
+      afterBannerEl.insertAdjacentElement('afterend', ccCard);
     }
   }
 
@@ -4544,7 +4607,15 @@ function bindOnboarding(root, ctx, step) {
   let tryGoNextStep = () => false;
 
   if (step === 1) {
-    root.querySelector('.skip-btn')?.addEventListener('click', () => ctx.navigate('home'));
+    const skipBtn = root.querySelector('.skip-btn');
+    if (skipBtn) {
+      skipBtn.style.opacity = '0.58';
+      skipBtn.style.fontSize = '12px';
+    }
+    skipBtn?.addEventListener('click', () => {
+      sessionStorage.setItem('guda_demo_entry_done', '1');
+      ctx.navigate('home');
+    });
     const savedRole = getState().user.role;
     const roleCards = [...root.querySelectorAll('.role-card')];
     const hasExactRole = roleCards.some((c) => c.querySelector('.role-name')?.textContent?.trim() === savedRole);
@@ -4578,7 +4649,15 @@ function bindOnboarding(root, ctx, step) {
     };
     root.querySelector('.btn-next')?.addEventListener('click', tryGoNextStep);
   } else if (step === 2) {
-    root.querySelector('.skip-btn')?.addEventListener('click', () => ctx.navigate('home'));
+    const skipBtn = root.querySelector('.skip-btn');
+    if (skipBtn) {
+      skipBtn.style.opacity = '0.58';
+      skipBtn.style.fontSize = '12px';
+    }
+    skipBtn?.addEventListener('click', () => {
+      sessionStorage.setItem('guda_demo_entry_done', '1');
+      ctx.navigate('home');
+    });
     const countEl = root.querySelector('#selCount');
     const topicCards = [...root.querySelectorAll('.topic-card')];
     const savedTopics = Array.isArray(getState().user.topics) ? getState().user.topics : [];
@@ -4637,7 +4716,17 @@ function bindOnboarding(root, ctx, step) {
     };
     root.querySelector('.btn-next')?.addEventListener('click', tryGoNextStep);
   } else {
+    const skipBtn = root.querySelector('.skip-btn');
+    if (skipBtn) {
+      skipBtn.style.opacity = '0.58';
+      skipBtn.style.fontSize = '12px';
+    }
+    skipBtn?.addEventListener('click', () => {
+      sessionStorage.setItem('guda_demo_entry_done', '1');
+      ctx.navigate('home');
+    });
     root.querySelector('.btn-start')?.addEventListener('click', () => {
+      sessionStorage.setItem('guda_demo_entry_done', '1');
       ctx.toast('已为您定制专属情报流');
       ctx.navigate('home');
     });
@@ -4735,7 +4824,20 @@ function bindOnboarding(root, ctx, step) {
 /* 14. 登录欢迎页 & 登录表单（验证码切换、密码显隐、协议、忘记密码）        */
 /* ------------------------------------------------------------------ */
 
+function bindSplash(root, ctx) {
+  let done = false;
+  const goNext = () => {
+    if (done || !root.isConnected) return;
+    done = true;
+    clearTimeout(timer);
+    ctx.navigate('login-welcome');
+  };
+  const timer = window.setTimeout(goNext, 1500);
+  root.querySelector('#splashSkipBtn')?.addEventListener('click', goNext);
+}
+
 function bindLogin(root, ctx, mode) {
+  const afterLoginRoute = !sessionStorage.getItem('guda_demo_entry_done') ? 'onboarding-01' : 'home';
   if (mode === 'welcome') {
     root.querySelector('.top-feedback')?.addEventListener('click', () => ctx.navigate('survey-feedback'));
 
@@ -4781,8 +4883,8 @@ function bindLogin(root, ctx, mode) {
 
     root.querySelector('.btn-primary')?.addEventListener('click', () => {
       if (!checkAgreed()) return;
-      ctx.toast('微信快捷登录成功（演示账号：林知远）');
-      ctx.navigate('home');
+      ctx.toast('微信一键演示登录成功，开始定制你的情报偏好');
+      ctx.navigate(afterLoginRoute);
     });
     root.querySelector('.btn-secondary')?.addEventListener('click', () => {
       if (!checkAgreed()) return;
@@ -4807,12 +4909,72 @@ function bindLogin(root, ctx, mode) {
     const accountInput = accountGroup?.querySelector('.field-input');
     const secretLabel = secretGroup?.querySelector('.field-label span');
     const secretWrap = secretGroup?.querySelector('.field-input-wrap');
+    const tabs = root.querySelectorAll('.st-tab');
+    const subLinks = root.querySelectorAll('.sub-link-item');
 
     let isSmsMode = false;
-    let isAccountMode = false;
+    let isEmailMode = false;
     let showPwd = false;
     let countdownTimer = null;
     let countdownSec = 0;
+
+    const syncLoginModeUI = () => {
+      // 顶部左侧 Tab 随「密码登录 / 邮箱登录」同步更新，右侧 Tab 固定为「手机号登录」
+      if (tabs[0]) {
+        tabs[0].textContent = isEmailMode ? '邮箱登录' : '密码登录';
+        tabs[0].classList.toggle('active', !isSmsMode);
+      }
+      if (tabs[1]) {
+        tabs[1].textContent = '手机号登录';
+        tabs[1].classList.toggle('active', isSmsMode);
+      }
+
+      if (accountLabel && accountInput) {
+        if (isSmsMode) {
+          accountLabel.textContent = '手机号';
+          accountInput.type = 'tel';
+          accountInput.placeholder = '请输入您的手机号';
+        } else if (isEmailMode) {
+          accountLabel.textContent = '邮箱地址';
+          accountInput.type = 'email';
+          accountInput.placeholder = '请输入您的邮箱地址';
+        } else {
+          accountLabel.textContent = '用户名/手机号';
+          accountInput.type = 'text';
+          accountInput.placeholder = '请输入您的用户名或手机号';
+        }
+      }
+
+      const switchSpan = subLinks[0]?.querySelector('span');
+      if (switchSpan) {
+        switchSpan.textContent = isEmailMode ? '密码登录' : '邮箱登录';
+      }
+    };
+
+    if (accountGroup && !root.querySelector('.demo-login-banner')) {
+      const demoBar = document.createElement('div');
+      demoBar.className = 'demo-login-banner';
+      demoBar.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin-bottom:14px;border-radius:10px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;font-size:12px;line-height:1.45;';
+      demoBar.innerHTML = `
+        <span>演示环境 · 无需真实手机号，可任意输入或一键填入体验</span>
+        <button type="button" id="fillDemoAccountBtn" style="flex-shrink:0;padding:5px 10px;border-radius:7px;border:none;background:#10B981;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">一键填入</button>
+      `;
+      accountGroup.before(demoBar);
+      demoBar.querySelector('#fillDemoAccountBtn')?.addEventListener('click', () => {
+        if (accountInput) {
+          accountInput.value = isSmsMode
+            ? '13800138000'
+            : isEmailMode
+              ? 'zhiyuan.lin@guda.demo'
+              : '林知远';
+        }
+        const secInput = root.querySelector('#loginSecretInput');
+        if (secInput) secInput.value = isSmsMode ? '884210' : 'guda2026';
+        root.querySelector('.agree-row')?.classList.remove('unchecked');
+        ctx.toast('已填入演示体验账号，点击登录即可继续');
+      });
+    }
 
     const renderSecretField = () => {
       if (!secretWrap || !secretLabel) return;
@@ -4827,7 +4989,9 @@ function bindLogin(root, ctx, mode) {
           countdownSec = 60;
           codeBtn.disabled = true;
           codeBtn.textContent = '60s 后重发';
-          ctx.toast('演示验证码：884210（输入任意内容即可体验）');
+          ctx.toast('已自动填入演示验证码：884210');
+          const secInput = root.querySelector('#loginSecretInput');
+          if (secInput) secInput.value = '884210';
           if (countdownTimer) clearInterval(countdownTimer);
           countdownTimer = window.setInterval(() => {
             if (!root.isConnected) {
@@ -4867,23 +5031,21 @@ function bindLogin(root, ctx, mode) {
       }
     };
     renderSecretField();
+    syncLoginModeUI();
 
-    root.querySelectorAll('.st-tab').forEach((tab, idx) => {
+    tabs.forEach((tab, idx) => {
       tab.addEventListener('click', () => {
-        root.querySelectorAll('.st-tab').forEach((t) => t.classList.remove('active'));
-        tab.classList.add('active');
         isSmsMode = idx === 1;
+        syncLoginModeUI();
         renderSecretField();
       });
     });
 
-    const subLinks = root.querySelectorAll('.sub-link-item');
     subLinks[0]?.addEventListener('click', () => {
-      isAccountMode = !isAccountMode;
-      const span = subLinks[0].querySelector('span');
-      if (span) span.textContent = isAccountMode ? '手机号登录' : '账号登录';
-      if (accountLabel) accountLabel.textContent = isAccountMode ? '咕哒研究员账号' : '用户名/手机号';
-      if (accountInput) accountInput.placeholder = isAccountMode ? '请输入研究员账号或昵称' : '请输入您的手机号';
+      isEmailMode = !isEmailMode;
+      isSmsMode = false; // 点击邮箱登录/密码登录时同步切回左侧表单并更新顶部标签
+      syncLoginModeUI();
+      renderSecretField();
     });
     subLinks[1]?.addEventListener('click', () => {
       ctx.openSheet({
@@ -4937,8 +5099,8 @@ function bindLogin(root, ctx, mode) {
       if (!/^\d+$/.test(val)) {
         updateUserProfile({ name: val });
       }
-      ctx.toast('登录成功，欢迎回来');
-      ctx.navigate('home');
+      ctx.toast('登录成功，开始定制你的情报偏好');
+      ctx.navigate(afterLoginRoute);
     });
 
     root.querySelector('.btn-wechat')?.addEventListener('click', () => {
@@ -4946,8 +5108,8 @@ function bindLogin(root, ctx, mode) {
         ctx.toast('请先勾选同意《用户协议》和《隐私政策》');
         return;
       }
-      ctx.toast('微信一键登录成功');
-      ctx.navigate('home');
+      ctx.toast('微信一键登录成功，开始定制你的情报偏好');
+      ctx.navigate(afterLoginRoute);
     });
     root.querySelector('.other-login')?.addEventListener('click', () => ctx.navigate('login-welcome'));
   }
@@ -8097,6 +8259,9 @@ export function bindPageInteractions(effectivePageId, rootEl, ctx) {
       break;
     case 'reminder-settings':
       bindReminderSettings(rootEl, ctx);
+      break;
+    case 'splash':
+      bindSplash(rootEl, ctx);
       break;
     case 'onboarding-01':
       bindOnboarding(rootEl, ctx, 1);

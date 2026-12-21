@@ -481,9 +481,12 @@ export function buildReportRecord(base) {
   const canonicalUrl = base.canonicalUrl || normalizeCanonicalUrl(base.sourceUrl);
   const sourceName = String(base.sourceName || host || '公开信源').trim();
   const shortSource = String(base.shortSource || sourceName).trim();
-  const summaryText = isAuthority
-    ? `${sourceName}（${tierLabel}）公开发布条目，不转载正文，请点击直达原文查看完整内容。${base.stale ? '（当前展示上次采集缓存）' : ''}`
-    : base.summary || base.title;
+  const rawExcerpt = typeof base.excerpt === 'string' ? stripHtml(base.excerpt).trim() : '';
+  const summaryText = rawExcerpt
+    ? rawExcerpt
+    : isAuthority
+      ? `${sourceName}（${tierLabel}）公开发布条目，不转载正文，请点击直达原文查看完整内容。${base.stale ? '（当前展示上次采集缓存）' : ''}`
+      : base.summary || base.title;
   const collectedLabel = base.fetchedAt ? formatCollectedTime(base.fetchedAt) : '';
 
   return {
@@ -508,6 +511,7 @@ export function buildReportRecord(base) {
     title: base.title,
     shortTitle: base.title.length > 34 ? `${base.title.slice(0, 34)}…` : base.title,
     summary: summaryText,
+    excerpt: rawExcerpt,
     category: base.category || base.liveTag || tierLabel,
     subCategories: [isAuthority ? '权威信源库' : '在线检索', tierLabel],
     tagLabel: tierLabel,
@@ -548,7 +552,7 @@ export function buildReportRecord(base) {
     metrics: [
       { value: tierLabel, label: '信源分级' },
       { value: timeLabel, label: '发布时间' },
-      { value: host ? host.slice(0, 14) : '外部原文', label: '原文站点' }
+      { value: host || '外部原文', label: '原文站点' }
     ],
     bodySections: isAuthority
       ? [
@@ -716,6 +720,7 @@ export async function fetchAuthorityFeed({
           badgeTop: shortName,
           category: topics[0] || tierLabel,
           title,
+          excerpt: typeof rawItem.excerpt === 'string' ? rawItem.excerpt : '',
           sourceUrl: safeUrl,
           canonicalUrl: rawItem.canonicalUrl || normalizeCanonicalUrl(safeUrl),
           sourceName,

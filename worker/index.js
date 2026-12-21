@@ -343,7 +343,196 @@ function validateAndNormalizeInput(body) {
     };
   }
 
-  return { question, sources: normalizedSources };
+  return { question, sources: normalizedSources, stream: body.stream === true };
+}
+
+function buildSseHeaders(allowedOrigin) {
+  return buildSecurityHeaders(allowedOrigin, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+}
+
+function formatSseEvent(event, data) {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function extractStreamDelta(rawChunkText) {
+  if (!rawChunkText) return '';
+  let parsed;
+  try {
+    parsed = JSON.parse(rawChunkText);
+  } catch {
+    return rawChunkText;
+  }
+  if (!parsed || typeof parsed !== 'object') return '';
+  if (typeof parsed.response === 'string') return parsed.response;
+  const choiceDelta = parsed?.choices?.[0]?.delta?.content;
+  if (typeof choiceDelta === 'string') return choiceDelta;
+  const choiceText = parsed?.choices?.[0]?.text;
+  if (typeof choiceText === 'string') return choiceText;
+  return '';
+}
+
+function buildSuccessPayload(rawAnswer, sources, metrics) {
+  const answer = cleanAndBoundAnswerText(rawAnswer, sources.length);
+  if (!answer) return null;
+  const { sections, citedIndices } = parseStructuredAnswer(answer, sources.length);
+  const citedSet = new Set(citedIndices);
+  const citations = sources.map((src) => ({
+    index: src.index,
+    id: src.id,
+    title: src.title,
+    source: src.source,
+    publishedAt: src.publishedAt,
+    url: src.url,
+    cited: citedSet.has(src.index)
+  }));
+  return {
+    ok: true,
+    model: MODEL_ID,
+    answer,
+    sections,
+    citations,
+    citedIndices,
+    disclaimer: '回答仅基于本次检索到的实时公开资料，已区分事实、推断与建议，请点击来源核验原文。',
+    metrics
+  };
+}
+
+function isReadableStream(value) {
+  return Boolean(value && typeof value.getReader === 'function');
+}
+
+function streamAiResponse({ env, messages, sources, allowedOrigin }) {
+  const encoder = new TextEncoder();
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const startedAt = Date.now();
+  let closed = false;
+
+  const safeWrite = async (event, data) => {
+    if (closed) return;
+    try {
+      await writer.write(encoder.encode(formatSseEvent(event, data)));
+    } catch {
+      closed = true;
+    }
+  };
+
+  const closeStream = async () => {
+    if (closed) return;
+    closed = true;
+    try {
+      await writer.close();
+    } catch {
+      // ignore close errors if client disconnected
+    }
+  };
+
+  (async () => {
+    let accumulated = '';
+    let firstTokenAt = 0;
+    let streamed = false;
+
+    await safeWrite('meta', { model: MODEL_ID, sourceCount: sources.length });
+
+    try {
+      const aiResult = await env.AI.run(MODEL_ID, {
+        messages,
+        max_tokens: LIMITS.maxOutputTokens,
+        temperature: 0.2,
+        stream: true
+      });
+
+      if (isReadableStream(aiResult)) {
+        streamed = true;
+        const reader = aiResult.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        const consumeLine = async (rawLine) => {
+          const line = rawLine.trim();
+          if (!line || !line.startsWith('data:')) return false;
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr) return false;
+          if (payloadStr === '[DONE]') return true;
+          const piece = extractStreamDelta(payloadStr);
+          if (!piece) return false;
+          if (!firstTokenAt) firstTokenAt = Date.now();
+          accumulated += piece;
+          if (accumulated.length <= LIMITS.maxAnswerChars) {
+            await safeWrite('delta', { text: piece });
+          }
+          return false;
+        };
+
+        while (!closed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            const isDone = await consumeLine(line);
+            if (isDone) {
+              buffer = '';
+              break;
+            }
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          await consumeLine(buffer);
+        }
+      } else {
+        // 上游未返回流时优雅降级为单次 delta + done
+        const text = extractModelText(aiResult);
+        if (text) {
+          firstTokenAt = Date.now();
+          accumulated = text;
+          await safeWrite('delta', { text });
+        }
+      }
+
+      const totalMs = Math.max(0, Date.now() - startedAt);
+      const ttftMs = firstTokenAt ? Math.max(0, firstTokenAt - startedAt) : totalMs;
+      const payload = buildSuccessPayload(accumulated, sources, {
+        ttftMs,
+        totalMs,
+        streamed
+      });
+      if (!payload) {
+        await safeWrite('error', {
+          ok: false,
+          error: { code: 'EMPTY_AI_RESPONSE', message: 'AI 暂未生成有效回答，请稍后重试。' }
+        });
+      } else {
+        await safeWrite('done', payload);
+      }
+    } catch (err) {
+      if (isUpstreamRateLimitError(err)) {
+        await safeWrite('error', {
+          ok: false,
+          error: { code: 'RATE_LIMITED', message: 'AI 服务当前繁忙，请稍后再试。' }
+        });
+      } else {
+        await safeWrite('error', {
+          ok: false,
+          error: { code: 'UPSTREAM_ERROR', message: 'AI 服务暂时不可用，请稍后重试。' }
+        });
+      }
+    } finally {
+      await closeStream();
+    }
+  })();
+
+  return new Response(readable, {
+    status: 200,
+    headers: buildSseHeaders(allowedOrigin)
+  });
 }
 
 function buildUserPrompt(question, sources) {
@@ -551,12 +740,19 @@ export default {
       return errorResponse(503, 'SERVICE_UNAVAILABLE', 'AI 服务暂不可用，请稍后再试。', allowedOrigin);
     }
 
-    const { question, sources } = validated;
+    const { question, sources, stream: bodyWantsStream } = validated;
+    const acceptHeader = (request.headers.get('Accept') || '').toLowerCase();
+    const wantsStream = bodyWantsStream || acceptHeader.includes('text/event-stream');
     const messages = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: buildUserPrompt(question, sources) }
     ];
 
+    if (wantsStream) {
+      return streamAiResponse({ env, messages, sources, allowedOrigin });
+    }
+
+    const startedAt = Date.now();
     let aiResult;
     try {
       aiResult = await env.AI.run(MODEL_ID, {
@@ -573,36 +769,16 @@ export default {
       return errorResponse(502, 'UPSTREAM_ERROR', 'AI 服务暂时不可用，请稍后重试。', allowedOrigin);
     }
 
-    const rawAnswer = extractModelText(aiResult);
-    const answer = cleanAndBoundAnswerText(rawAnswer, sources.length);
-    if (!answer) {
+    const totalMs = Math.max(0, Date.now() - startedAt);
+    const payload = buildSuccessPayload(extractModelText(aiResult), sources, {
+      ttftMs: totalMs,
+      totalMs,
+      streamed: false
+    });
+    if (!payload) {
       return errorResponse(502, 'EMPTY_AI_RESPONSE', 'AI 暂未生成有效回答，请稍后重试。', allowedOrigin);
     }
 
-    const { sections, citedIndices } = parseStructuredAnswer(answer, sources.length);
-    const citedSet = new Set(citedIndices);
-    const citations = sources.map((src) => ({
-      index: src.index,
-      id: src.id,
-      title: src.title,
-      source: src.source,
-      publishedAt: src.publishedAt,
-      url: src.url,
-      cited: citedSet.has(src.index)
-    }));
-
-    return jsonResponse(
-      {
-        ok: true,
-        model: MODEL_ID,
-        answer,
-        sections,
-        citations,
-        citedIndices,
-        disclaimer: '回答仅基于本次检索到的实时公开资料，已区分事实、推断与建议，请点击来源核验原文。'
-      },
-      200,
-      allowedOrigin
-    );
+    return jsonResponse(payload, 200, allowedOrigin);
   }
 };
